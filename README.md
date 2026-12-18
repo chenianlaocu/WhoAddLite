@@ -1,6 +1,6 @@
 # WhoAdd Lite
 
-WhoAdd Lite 是一个面向 WoW 时光服、`_forever_` 与正式服客户端的开怪记录与全团快照插件。本仓库为版本号带 `-distribution` 后缀的轻量发行版。
+WhoAdd Lite 是一个面向 WoW 时光服 `_classic_titan_` 的开怪记录与全团快照插件。本仓库为版本号带 `-distribution` 后缀的轻量发行版。**《魔兽世界：“无限”》与正式服当前不可用，请勿在这两个客户端安装或启用。**
 
 首拉原版作者：**甜甜哥不口胡-时光VI**  
 增强版作者：**陳年老醋-时光VI <肯瑞托>公会**
@@ -39,17 +39,9 @@ WhoAdd Lite 是一个面向 WoW 时光服、`_forever_` 与正式服客户端的
 3. 确认 `WhoAddLite.toc` 位于 `WhoAddLite` 文件夹内，进入游戏或执行 `/reload`。
 4. 点击 ADD 图标打开面板。
 
-### 《魔兽世界：“无限”》
+### 《魔兽世界：“无限”》与正式服
 
-1. 使用 `WhoAddLite_Forever.toc` 的内容作为发布包中的 `WhoAddLite.toc`。
-2. 将 `WhoAddLite` 文件夹放入 `World of Warcraft\_forever_\Interface\AddOns\WhoAddLite`。
-3. 通过客户端插件入口的 ADD 图标打开面板。
-
-### 正式服
-
-1. 使用 `WhoAddLite_Retail.toc` 的内容作为发布包中的 `WhoAddLite.toc`。
-2. 将 `WhoAddLite` 文件夹放入 `World of Warcraft\_retail_\Interface\AddOns\WhoAddLite`。
-3. 通过客户端插件入口的 ADD 图标打开面板。
+**当前不可用。** 请勿在这两个客户端安装或启用 WhoAdd Lite；本插件目前只支持泰坦重铸服务器「时光」的 `_classic_titan_` 客户端。
 
 ## 数据保存
 
