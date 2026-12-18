@@ -1,7 +1,7 @@
 ## Interface: 38001
 ## Title: WhoAdd Lite - 首拉通报与快照
 ## Notes: 首拉通报、全团快照与开怪记录
-## Author: 甜甜哥不口胡-时光VI
+## Author: 陳年老醋-时光VI<肯瑞托>公会
 ## Version: 4.9.9.6-distribution
 ## SavedVariables: WhoAddDB
 
