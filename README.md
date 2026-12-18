@@ -5,6 +5,8 @@ WhoAdd Lite 是一个面向 WoW 时光服 `_classic_titan_` 的开怪记录与�
 首拉原版作者：**甜甜哥不口胡-时光VI**  
 增强版作者：**陳年老醋-时光VI <肯瑞托>公会**
 
+上游原版：<https://www.curseforge.com/wow/addons/whoadd>
+
 ## 功能
 
 - 支持“通报所有”“仅通报团队 Boss”“不通报”三种通报范围。
