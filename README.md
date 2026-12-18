@@ -49,4 +49,8 @@ WhoAdd Lite 是一个面向 WoW 时光服 `_classic_titan_` 的开怪记录与�
 
 记录与设置保存在账号 SavedVariables 的 `WhoAddDB` 中。开怪历史保留 3 天，过期记录会自动删除；修改面板设置会立即写入存档。
 
+## 许可证
+
+本项目采用 [BSD 3-Clause License](LICENSE)。
+
 版本：`4.9.9.7-distribution`
