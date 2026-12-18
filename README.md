@@ -55,4 +55,4 @@ WhoAdd Lite 是一个面向 WoW 时光服、`_forever_` 与正式服客户端的
 
 记录与设置保存在账号 SavedVariables 的 `WhoAddDB` 中。开怪历史保留 3 天，过期记录会自动删除；修改面板设置会立即写入存档。
 
-版本：`4.9.9.6-distribution`
+版本：`4.9.9.7-distribution`
