@@ -17,6 +17,7 @@ KC.reported = false
 KC.reporting = false
 KC.resetAt = nil
 KC.lastScanAt = 0
+KC.nextProgressPollAt = 0
 KC.nextAttemptAt = 0
 KC.ownerName = nil
 KC.ownerGUID = nil
@@ -44,7 +45,7 @@ local KARAZHAN_TERMS = { "卡拉赞", "卡拉贊", "karazhan" }
 local CHESS_ZONE_TERMS = {
     "守护者的图书馆", "守護者的圖書館", "guardian's library", "guardians' library",
     "象棋大厅", "象棋大廳", "游戏大厅", "遊戲大廳", "chess hall", "chessboard", "the chessboard",
-    "gamesman's hall", "gamesmans hall",
+    "gamesman's hall", "gamesmans hall", "守护者", "圖書館", "图书馆", "象棋", "chess",
 }
 local NETHERSPITE_TERMS = { "虚空幽龙", "虛空幽龍", "netherspite" }
 local CHESS_TERMS = { "国际象棋", "國際象棋", "象棋", "chess event", "chess" }
@@ -271,12 +272,18 @@ local function ReadChessBuffLegacy(unit)
     if not readAura then return nil end
     for _, filter in ipairs(AURA_FILTERS) do
         for index = 1, 60 do
-            local ok, name, _, _, _, _, _, _, _, _, spellID =
-                pcall(readAura, unit, index, useFilter and filter or nil)
+            local results = { pcall(readAura, unit, index, useFilter and filter or nil) }
+            local ok = results[1]
             if not ok then return nil end
+            local name = results[2]
             if IsSecretValue(name) then return nil end
             if not name then break end
-            if not IsSecretValue(spellID) and tonumber(spellID) == CHESS_BUFF_ID then
+            -- 3.80+ removed the old rank return, so spellId is usually the
+            -- 10th return value; older clients expose it as the 11th.
+            local modernID = results[11]
+            local legacyID = results[12]
+            if (not IsSecretValue(modernID) and tonumber(modernID) == CHESS_BUFF_ID)
+                or (not IsSecretValue(legacyID) and tonumber(legacyID) == CHESS_BUFF_ID) then
                 return true
             end
         end
@@ -376,13 +383,18 @@ end
 
 Scan = function()
     EnsureProgressKey()
+    local now = GetTime()
+    if IsKarazhan() and not KC.chessKilled and not KC.netherspiteKilled
+        and now >= (KC.nextProgressPollAt or 0) then
+        KC.nextProgressPollAt = now + 3
+        KC.SyncInstanceProgress(false)
+    end
     if not CanScan() then
         if UpdatePolling then UpdatePolling() end
         return
     end
 
     local name, guid, unit = FindBuffOwner()
-    local now = GetTime()
     if name and now >= KC.nextAttemptAt then
         ReportChessPull(name, guid, unit)
     end
@@ -432,7 +444,8 @@ local function PollUpdate(_, elapsed)
     end
 end
 UpdatePolling = function()
-    if CanScan() then
+    local waitingForNetherspite = IsKarazhan() and not KC.netherspiteKilled and not KC.chessKilled
+    if CanScan() or waitingForNetherspite then
         if not KC.pollingActive then
             KC.pollingActive = true
             KC.lastScanAt = 0
@@ -493,6 +506,10 @@ frame:SetScript("OnEvent", function(_, event, ...)
     if CanScan() then Scan() end
 end)
 UpdatePolling()
+if IsKarazhan() then
+    KC.nextProgressPollAt = GetTime() + 3
+    KC.SyncInstanceProgress(false)
+end
 
 WhoAdd.KarazhanChess = KC
 WA.KarazhanChess = KC

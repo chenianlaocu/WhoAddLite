@@ -6,7 +6,7 @@ local WA = select(2, ...)
 WA.addonName = ...
 
 local WhoAdd = CreateFrame("Frame")
-local WhoAddVersion = "4.9.9.7-distribution"
+local WhoAddVersion = "4.9.9.8-distribution"
 WhoAdd.loadStage = "初始化"
 _G.WhoAddLiteVersion = WhoAddVersion
 
@@ -407,6 +407,7 @@ local settings = {
     popupEnabled = true,
     popupScale = 1,
     includeDistance = true,
+    theme = "classic",
     selectedTab = 1,
 }
 
@@ -652,6 +653,11 @@ local function LoadSettings()
     settings.popupEnabled = oldSchema < 3 and true or WhoAddDB.popupEnabled ~= false
     settings.popupScale = math.max(0.7, math.min(1.5, tonumber(WhoAddDB.popupScale) or 1))
     settings.includeDistance = WhoAddDB.includeDistance ~= false
+    settings.theme = type(WhoAddDB.theme) == "string" and WhoAddDB.theme or "classic"
+    if WhoAdd.UI and not WhoAdd.UI.themes[settings.theme] then settings.theme = "classic" end
+    if WhoAdd.UI and WhoAdd.UI.ApplyTheme then
+        WhoAdd.UI.ApplyTheme(settings.theme, true, false)
+    end
     local minimapDB = type(WhoAddDB.minimap) == "table" and WhoAddDB.minimap or {}
     minimapDB.minimapPos = tonumber(minimapDB.minimapPos)
         or tonumber(WhoAddDB.minimapAngle) or 225
@@ -691,12 +697,13 @@ local function SaveSettings(silent)
     WhoAddDB.popupEnabled = settings.popupEnabled and true or false
     WhoAddDB.popupScale = math.max(0.7, math.min(1.5, tonumber(settings.popupScale) or 1))
     WhoAddDB.includeDistance = settings.includeDistance and true or false
+    WhoAddDB.theme = WhoAdd.UI and WhoAdd.UI.themes[settings.theme] and settings.theme or "classic"
     WhoAddDB.selectedTab = selectedTab
     WhoAddDB.debug = debugEnabled and true or false
 
     PersistToDisk()
     if not silent and settingsStatus then
-        settingsStatus:SetText("|cff4caf50设置已保存|r  |cff9eacbb" .. date("%H:%M:%S") .. "|r")
+            settingsStatus:SetText("|cff4caf50设置已保存|r  |cff9eacbb" .. date("%H:%M:%S") .. "|r")
     end
 end
 
@@ -1238,34 +1245,353 @@ end
 -- ============================================================
 
 local UI = {}
-UI.colors = {
-    bg         = { 0.102, 0.165, 0.239, 0.940 },
-    panel      = { 0.118, 0.176, 0.251, 0.970 },
-    panelAlt   = { 0.153, 0.216, 0.298, 0.960 },
-    panelHover = { 0.184, 0.255, 0.345, 0.980 },
-    border     = { 0.200, 0.267, 0.333, 0.960 },
-    accent     = { 0.259, 0.647, 0.961, 1.000 },
-    accentHover = { 0.365, 0.706, 0.980, 1.000 },
-    accentActive = { 0.176, 0.510, 0.820, 1.000 },
-    accentSoft = { 0.259, 0.647, 0.961, 0.180 },
-    ghost      = { 0.153, 0.216, 0.298, 0.180 },
-    ghostBorder = { 0.200, 0.267, 0.333, 0.450 },
-    text       = { 0.878, 0.878, 0.878, 1.000 },
-    textDim    = { 0.667, 0.667, 0.667, 1.000 },
-    success    = { 0.298, 0.686, 0.314, 1.000 },
-    danger     = { 0.957, 0.263, 0.212, 1.000 },
-    dangerHover = { 0.980, 0.350, 0.300, 1.000 },
-    warning    = { 1.000, 0.596, 0.000, 1.000 },
+UI.themeOrder = { "classic", "mist", "dusk", "forest", "sand", "crimson", "violet", "ice" }
+UI.themes = {
+    classic = {
+        label = "经典蓝灰",
+        colors = {
+            bg = { 0.102, 0.165, 0.239, 0.940 },
+            panel = { 0.118, 0.176, 0.251, 0.970 },
+            panelAlt = { 0.153, 0.216, 0.298, 0.960 },
+            panelHover = { 0.184, 0.255, 0.345, 0.980 },
+            border = { 0.200, 0.267, 0.333, 0.960 },
+            accent = { 0.259, 0.647, 0.961, 1.000 },
+            accentHover = { 0.365, 0.706, 0.980, 1.000 },
+            accentActive = { 0.176, 0.510, 0.820, 1.000 },
+            accentSoft = { 0.259, 0.647, 0.961, 0.180 },
+            ghost = { 0.153, 0.216, 0.298, 0.180 },
+            ghostBorder = { 0.200, 0.267, 0.333, 0.450 },
+            text = { 0.878, 0.878, 0.878, 1.000 },
+            textDim = { 0.667, 0.667, 0.667, 1.000 },
+            success = { 0.298, 0.686, 0.314, 1.000 },
+            danger = { 0.957, 0.263, 0.212, 1.000 },
+            dangerHover = { 0.980, 0.350, 0.300, 1.000 },
+            warning = { 1.000, 0.596, 0.000, 1.000 },
+        },
+        hex = {
+            accent = "|cff42a5f5",
+            text = "|cffe0e0e0",
+            dim = "|cffaaaaaa",
+            success = "|cff4caf50",
+            danger = "|cfff44336",
+            warning = "|cffff9800",
+            neutral = "|r",
+        },
+    },
+    mist = {
+        label = "雾海青蓝",
+        colors = {
+            bg = { 0.055, 0.082, 0.102, 0.955 },
+            panel = { 0.082, 0.118, 0.145, 0.975 },
+            panelAlt = { 0.112, 0.155, 0.188, 0.965 },
+            panelHover = { 0.145, 0.196, 0.235, 0.985 },
+            border = { 0.208, 0.275, 0.322, 0.920 },
+            accent = { 0.388, 0.647, 0.690, 1.000 },
+            accentHover = { 0.475, 0.725, 0.758, 1.000 },
+            accentActive = { 0.314, 0.553, 0.596, 1.000 },
+            accentSoft = { 0.388, 0.647, 0.690, 0.170 },
+            ghost = { 0.112, 0.155, 0.188, 0.200 },
+            ghostBorder = { 0.260, 0.340, 0.390, 0.480 },
+            text = { 0.890, 0.918, 0.925, 1.000 },
+            textDim = { 0.596, 0.671, 0.690, 1.000 },
+            success = { 0.443, 0.690, 0.580, 1.000 },
+            danger = { 0.820, 0.455, 0.447, 1.000 },
+            dangerHover = { 0.890, 0.545, 0.530, 1.000 },
+            warning = { 0.867, 0.678, 0.404, 1.000 },
+        },
+        hex = {
+            accent = "|cff63a5b0",
+            text = "|cffe3eaec",
+            dim = "|cff98abae",
+            success = "|cff71b094",
+            danger = "|cffd17472",
+            warning = "|cffddad67",
+            neutral = "|r",
+        },
+    },
+    dusk = {
+        label = "暮光暖紫",
+        colors = {
+            bg = { 0.075, 0.070, 0.100, 0.955 },
+            panel = { 0.105, 0.098, 0.140, 0.975 },
+            panelAlt = { 0.145, 0.137, 0.190, 0.965 },
+            panelHover = { 0.185, 0.175, 0.240, 0.985 },
+            border = { 0.280, 0.265, 0.350, 0.920 },
+            accent = { 0.600, 0.545, 0.800, 1.000 },
+            accentHover = { 0.684, 0.635, 0.863, 1.000 },
+            accentActive = { 0.500, 0.450, 0.690, 1.000 },
+            accentSoft = { 0.600, 0.545, 0.800, 0.175 },
+            ghost = { 0.145, 0.137, 0.190, 0.200 },
+            ghostBorder = { 0.330, 0.310, 0.410, 0.480 },
+            text = { 0.914, 0.902, 0.941, 1.000 },
+            textDim = { 0.682, 0.655, 0.733, 1.000 },
+            success = { 0.478, 0.690, 0.612, 1.000 },
+            danger = { 0.847, 0.463, 0.502, 1.000 },
+            dangerHover = { 0.914, 0.557, 0.584, 1.000 },
+            warning = { 0.875, 0.682, 0.451, 1.000 },
+        },
+        hex = {
+            accent = "|cff998bcc",
+            text = "|cffe9e6f0",
+            dim = "|cffaea7bb",
+            success = "|cff7ab09c",
+            danger = "|cffd87680",
+            warning = "|cffdfae73",
+            neutral = "|r",
+        },
+    },
+    forest = {
+        label = "松石森绿",
+        colors = {
+            bg = { 0.060, 0.082, 0.075, 0.955 },
+            panel = { 0.088, 0.118, 0.106, 0.975 },
+            panelAlt = { 0.122, 0.158, 0.142, 0.965 },
+            panelHover = { 0.158, 0.204, 0.183, 0.985 },
+            border = { 0.220, 0.286, 0.258, 0.920 },
+            accent = { 0.396, 0.671, 0.569, 1.000 },
+            accentHover = { 0.490, 0.757, 0.655, 1.000 },
+            accentActive = { 0.322, 0.573, 0.478, 1.000 },
+            accentSoft = { 0.396, 0.671, 0.569, 0.175 },
+            ghost = { 0.122, 0.158, 0.142, 0.200 },
+            ghostBorder = { 0.270, 0.350, 0.315, 0.480 },
+            text = { 0.890, 0.922, 0.902, 1.000 },
+            textDim = { 0.604, 0.682, 0.647, 1.000 },
+            success = { 0.435, 0.706, 0.545, 1.000 },
+            danger = { 0.812, 0.463, 0.435, 1.000 },
+            dangerHover = { 0.882, 0.553, 0.514, 1.000 },
+            warning = { 0.847, 0.675, 0.408, 1.000 },
+        },
+        hex = {
+            accent = "|cff65ab91",
+            text = "|cffe3ebe6",
+            dim = "|cff9aaea5",
+            success = "|cff6fb48b",
+            danger = "|cffcf766f",
+            warning = "|cffd8ac68",
+            neutral = "|r",
+        },
+    },
+    sand = {
+        label = "暖砂琥珀",
+        colors = {
+            bg = { 0.086, 0.078, 0.070, 0.955 },
+            panel = { 0.120, 0.108, 0.098, 0.975 },
+            panelAlt = { 0.160, 0.145, 0.130, 0.965 },
+            panelHover = { 0.205, 0.186, 0.166, 0.985 },
+            border = { 0.300, 0.270, 0.236, 0.920 },
+            accent = { 0.788, 0.612, 0.408, 1.000 },
+            accentHover = { 0.863, 0.690, 0.490, 1.000 },
+            accentActive = { 0.667, 0.510, 0.338, 1.000 },
+            accentSoft = { 0.788, 0.612, 0.408, 0.170 },
+            ghost = { 0.160, 0.145, 0.130, 0.200 },
+            ghostBorder = { 0.360, 0.320, 0.280, 0.480 },
+            text = { 0.925, 0.902, 0.871, 1.000 },
+            textDim = { 0.690, 0.655, 0.612, 1.000 },
+            success = { 0.525, 0.686, 0.510, 1.000 },
+            danger = { 0.824, 0.459, 0.431, 1.000 },
+            dangerHover = { 0.894, 0.553, 0.514, 1.000 },
+            warning = { 0.871, 0.667, 0.365, 1.000 },
+        },
+        hex = {
+            accent = "|cffc99c68",
+            text = "|cffece6de",
+            dim = "|cffb0a79c",
+            success = "|cff86af82",
+            danger = "|cffd2756e",
+            warning = "|cffdeaa5d",
+            neutral = "|r",
+        },
+    },
+    crimson = {
+        label = "绯红警报",
+        colors = {
+            bg = { 0.070, 0.040, 0.045, 0.955 },
+            panel = { 0.105, 0.058, 0.064, 0.975 },
+            panelAlt = { 0.145, 0.078, 0.086, 0.965 },
+            panelHover = { 0.190, 0.102, 0.110, 0.985 },
+            border = { 0.310, 0.185, 0.190, 0.920 },
+            accent = { 0.865, 0.235, 0.220, 1.000 },
+            accentHover = { 0.945, 0.365, 0.290, 1.000 },
+            accentActive = { 0.710, 0.155, 0.150, 1.000 },
+            accentSoft = { 0.865, 0.235, 0.220, 0.175 },
+            ghost = { 0.145, 0.078, 0.086, 0.200 },
+            ghostBorder = { 0.360, 0.220, 0.220, 0.480 },
+            text = { 0.955, 0.902, 0.880, 1.000 },
+            textDim = { 0.714, 0.624, 0.600, 1.000 },
+            success = { 0.510, 0.720, 0.505, 1.000 },
+            danger = { 0.945, 0.300, 0.250, 1.000 },
+            dangerHover = { 1.000, 0.470, 0.360, 1.000 },
+            warning = { 0.965, 0.650, 0.245, 1.000 },
+        },
+        hex = {
+            accent = "|cffd93c38",
+            text = "|cfff4e6e0",
+            dim = "|cffb69f99",
+            success = "|cff82b881",
+            danger = "|cfff14c40",
+            warning = "|cfff6a63e",
+            neutral = "|r",
+        },
+    },
+    violet = {
+        label = "紫电霓虹",
+        colors = {
+            bg = { 0.060, 0.045, 0.090, 0.955 },
+            panel = { 0.092, 0.072, 0.135, 0.975 },
+            panelAlt = { 0.128, 0.100, 0.185, 0.965 },
+            panelHover = { 0.170, 0.132, 0.245, 0.985 },
+            border = { 0.280, 0.235, 0.385, 0.920 },
+            accent = { 0.610, 0.360, 0.900, 1.000 },
+            accentHover = { 0.720, 0.480, 0.965, 1.000 },
+            accentActive = { 0.500, 0.270, 0.770, 1.000 },
+            accentSoft = { 0.610, 0.360, 0.900, 0.175 },
+            ghost = { 0.128, 0.100, 0.185, 0.200 },
+            ghostBorder = { 0.320, 0.270, 0.440, 0.480 },
+            text = { 0.932, 0.902, 0.985, 1.000 },
+            textDim = { 0.690, 0.640, 0.785, 1.000 },
+            success = { 0.455, 0.780, 0.390, 1.000 },
+            danger = { 0.910, 0.270, 0.450, 1.000 },
+            dangerHover = { 0.980, 0.380, 0.550, 1.000 },
+            warning = { 0.990, 0.770, 0.270, 1.000 },
+        },
+        hex = {
+            accent = "|cff9c5ce6",
+            text = "|cffede6fb",
+            dim = "|cffb0a3c8",
+            success = "|cff74c763",
+            danger = "|cffe84573",
+            warning = "|cfffcc445",
+            neutral = "|r",
+        },
+    },
+    ice = {
+        label = "蔚蓝机库",
+        colors = {
+            bg = { 0.060, 0.078, 0.105, 0.955 },
+            panel = { 0.090, 0.120, 0.158, 0.975 },
+            panelAlt = { 0.125, 0.165, 0.212, 0.965 },
+            panelHover = { 0.165, 0.218, 0.278, 0.985 },
+            border = { 0.270, 0.350, 0.440, 0.920 },
+            accent = { 0.690, 0.825, 0.935, 1.000 },
+            accentHover = { 0.790, 0.895, 0.975, 1.000 },
+            accentActive = { 0.560, 0.710, 0.840, 1.000 },
+            accentSoft = { 0.690, 0.825, 0.935, 0.170 },
+            ghost = { 0.125, 0.165, 0.212, 0.200 },
+            ghostBorder = { 0.330, 0.420, 0.520, 0.480 },
+            text = { 0.925, 0.950, 0.985, 1.000 },
+            textDim = { 0.650, 0.735, 0.815, 1.000 },
+            success = { 0.510, 0.800, 0.600, 1.000 },
+            danger = { 0.900, 0.350, 0.330, 1.000 },
+            dangerHover = { 0.970, 0.460, 0.420, 1.000 },
+            warning = { 0.955, 0.760, 0.300, 1.000 },
+        },
+        hex = {
+            accent = "|cffb0d2ee",
+            text = "|cffecf2fb",
+            dim = "|cffa6bbcf",
+            success = "|cff82cc99",
+            danger = "|cffe65954",
+            warning = "|cfff4c24d",
+            neutral = "|r",
+        },
+    },
 }
-UI.hex = {
-    accent = "|cff42a5f5",
-    text = "|cffe0e0e0",
-    dim = "|cffaaaaaa",
-    success = "|cff4caf50",
-    danger = "|cfff44336",
-    warning = "|cffff9800",
-    neutral = "|r",
-}
+UI.colors = {}
+UI.hex = {}
+UI.themeColorKeys = {}
+UI.themeColorByTable = {}
+UI.themeFrames = setmetatable({}, { __mode = "k" })
+UI.themeLabels = setmetatable({}, { __mode = "k" })
+UI.themeRegions = setmetatable({}, { __mode = "k" })
+UI.currentTheme = nil
+for key in pairs(UI.themes.classic.colors) do
+    UI.themeColorKeys[key] = true
+    local color = { 0, 0, 0, 1 }
+    UI.colors[key] = color
+    UI.themeColorByTable[color] = key
+end
+
+function UI.LoadThemeColors(themeKey)
+    if not UI.themes[themeKey] then themeKey = "classic" end
+    local theme = UI.themes[themeKey]
+    local fallback = UI.themes.classic
+    for key in pairs(UI.themeColorKeys) do
+        local target = UI.colors[key]
+        local source = theme.colors[key] or fallback.colors[key]
+        target[1], target[2], target[3], target[4] =
+            source[1], source[2], source[3], source[4]
+    end
+    for key in pairs(fallback.hex) do
+        UI.hex[key] = theme.hex[key] or fallback.hex[key]
+    end
+    UI.currentTheme = themeKey
+    return themeKey
+end
+
+function UI.RegisterThemeRegion(region, colorKey, mode, alpha)
+    if not region or not colorKey or not UI.colors[colorKey] then return end
+    UI.themeRegions[region] = {
+        key = colorKey,
+        mode = mode or "vertex",
+        alpha = alpha,
+    }
+end
+
+function UI.ApplyTheme(themeKey, refreshExisting, refreshViews)
+    themeKey = UI.LoadThemeColors(themeKey)
+    if refreshExisting == false then return themeKey end
+
+    for label, colorKey in pairs(UI.themeLabels) do
+        local color = UI.colors[colorKey]
+        if color and label.SetTextColor then
+            UI.textAnimations[label] = nil
+            label:SetTextColor(color[1], color[2], color[3], color[4] or 1)
+        end
+    end
+    for region, info in pairs(UI.themeRegions) do
+        local color = UI.colors[info.key]
+        if color then
+            local alpha = info.alpha or color[4] or 1
+            if info.mode == "solid" then
+                SetSolidColor(region, color[1], color[2], color[3], alpha)
+            elseif region.SetVertexColor then
+                region:SetVertexColor(color[1], color[2], color[3], alpha)
+            end
+        end
+    end
+    for frame in pairs(UI.themeFrames) do
+        if frame.RefreshVisual then
+            pcall(frame.RefreshVisual, frame, 0)
+        elseif frame._roundedBorder then
+            local bg = frame._themeBgKey and UI.colors[frame._themeBgKey] or frame._currentBg
+            local border = frame._themeBorderKey and UI.colors[frame._themeBorderKey]
+                or frame._currentBorder
+            if bg and border then
+                UI.animations[frame] = nil
+                UI.SetRoundedLayerColor(frame._roundedFill, bg)
+                UI.SetRoundedLayerColor(frame._roundedBorder, border)
+                frame._currentBg = bg
+                frame._currentBorder = border
+                frame._targetBg = bg
+                frame._targetBorder = border
+            end
+        end
+    end
+
+    if refreshViews then
+        if SelectTab and selectedTab then SelectTab(selectedTab) end
+        if ShowRecordDetail then pcall(ShowRecordDetail, selectedRecord) end
+    end
+    return themeKey
+end
+
+UI.LoadThemeColors("classic")
+
+function WhoAdd.SetTheme(themeKey)
+    settings.theme = UI.ApplyTheme(themeKey, true, true)
+    SaveSettings()
+    return settings.theme
+end
 UI.backdrop = {
     bgFile = "Interface\\Buttons\\WHITE8X8",
     edgeFile = "Interface\\Buttons\\WHITE8X8",
@@ -1416,17 +1742,102 @@ function UI.LerpColor(from, to, progress)
     }
 end
 
+UI.motion = {
+    hover = 0.16,
+    focus = 0.18,
+    quick = 0.14,
+    page = 0.26,
+    panel = 0.28,
+    press = { response = 0.16, damping = 1.0 },
+    release = { response = 0.26, damping = 1.0 },
+    present = { response = 0.32, damping = 1.0 },
+    dismiss = { response = 0.24, damping = 1.0 },
+    islandOpen = { response = 0.34, damping = 0.90 },
+    islandClose = { response = 0.26, damping = 1.0 },
+}
+
+function UI.EaseOut(progress)
+    progress = math.max(0, math.min(1, tonumber(progress) or 0))
+    return 1 - (1 - progress) ^ 5
+end
+
+function UI.EaseInOut(progress)
+    progress = math.max(0, math.min(1, tonumber(progress) or 0))
+    if progress < 0.5 then
+        return 4 * progress * progress * progress
+    end
+    local inverse = 1 - progress
+    return 1 - 4 * inverse * inverse * inverse
+end
+
+function UI.SpringStep(current, target, velocity, elapsed, response, damping)
+    current = tonumber(current) or 0
+    target = tonumber(target) or 0
+    velocity = tonumber(velocity) or 0
+    local dt = math.max(0, math.min(0.1, tonumber(elapsed) or (1 / 60)))
+    response = math.max(0.05, tonumber(response) or UI.motion.present.response)
+    damping = math.max(0.1, tonumber(damping) or UI.motion.present.damping)
+    if dt <= 0 then return current, velocity end
+
+    local omega = (2 * math.pi) / response
+    local stiffness = omega * omega
+    local dampingCoefficient = 2 * damping * omega
+    local steps = math.max(1, math.ceil(dt / 0.008))
+    local step = dt / steps
+    for _ = 1, steps do
+        local acceleration = stiffness * (target - current) - dampingCoefficient * velocity
+        velocity = velocity + acceleration * step
+        current = current + velocity * step
+    end
+    if math.abs(current - target) < 0.001 and math.abs(velocity) < 0.01 then
+        return target, 0
+    end
+    return current, velocity
+end
+
+do
+UI.textAnimations = {}
+UI.motions = {}
+local completedMotions = {}
+
+local function showAnimationDriver()
+    if not UI.animationDriver:IsShown() then
+        UI.animationDriver:Show()
+    end
+end
+
+local function ensureMotion(frame)
+    local motion = UI.motions[frame]
+    if not motion then
+        motion = {}
+        UI.motions[frame] = motion
+    end
+    return motion
+end
+
+local function finishMotionIfIdle(frame, motion)
+    if motion.alpha or motion.scale then return end
+    UI.motions[frame] = nil
+    local callback = motion.onComplete
+    if callback then pcall(callback) end
+end
+
 function UI.AnimateVisual(frame, bg, border, duration)
     if not frame or not frame._roundedBorder then return end
     bg = bg or UI.colors.panel
     border = border or UI.colors.border
-    duration = tonumber(duration) or 0.14
+    frame._themeBgKey = UI.themeColorByTable[bg]
+    frame._themeBorderKey = UI.themeColorByTable[border]
+    duration = tonumber(duration) or UI.motion.hover
 
     if duration <= 0 or not frame:IsShown() then
         UI.animations[frame] = nil
-        UI.SetRoundedColors(frame, bg, border)
-        frame._targetBg = UI.CopyColor(bg)
-        frame._targetBorder = UI.CopyColor(border)
+        UI.SetRoundedLayerColor(frame._roundedFill, bg)
+        UI.SetRoundedLayerColor(frame._roundedBorder, border)
+        frame._currentBg = bg
+        frame._currentBorder = border
+        frame._targetBg = bg
+        frame._targetBorder = border
         return
     end
     if frame._targetBg and frame._targetBorder
@@ -1435,7 +1846,7 @@ function UI.AnimateVisual(frame, bg, border, duration)
     end
 
     UI.animations[frame] = {
-        start = GetTime(),
+        elapsed = 0,
         duration = duration,
         fromBg = UI.CopyColor(frame._currentBg or bg),
         fromBorder = UI.CopyColor(frame._currentBorder or border),
@@ -1444,32 +1855,224 @@ function UI.AnimateVisual(frame, bg, border, duration)
     }
     frame._targetBg = UI.CopyColor(bg)
     frame._targetBorder = UI.CopyColor(border)
-    UI.animationDriver:Show()
+    showAnimationDriver()
 end
 
-function UI.PlayMotion(frame, alphaFrom, alphaTo, scaleFrom, scaleTo, duration)
-    if not frame then return end
-    duration = tonumber(duration) or 0.16
-    frame:SetAlpha(alphaFrom or 0)
-    frame:SetScale(scaleFrom or 1)
-    UI.motions[frame] = {
-        start = GetTime(),
-        duration = math.max(duration, 0.01),
-        alphaFrom = alphaFrom or 0,
-        alphaTo = alphaTo or 1,
-        scaleFrom = scaleFrom or 1,
-        scaleTo = scaleTo or 1,
+function UI.AnimateTextColor(region, color, duration)
+    if not region or not region.SetTextColor then return end
+    color = color or UI.colors.text
+    duration = tonumber(duration) or UI.motion.hover
+    local toR = color[1] or 1
+    local toG = color[2] or 1
+    local toB = color[3] or 1
+    local toA = color[4] or 1
+    if duration <= 0 then
+        UI.textAnimations[region] = nil
+        region:SetTextColor(toR, toG, toB, toA)
+        return
+    end
+    if not region.GetTextColor then
+        UI.textAnimations[region] = nil
+        region:SetTextColor(toR, toG, toB, toA)
+        return
+    end
+    local fromR, fromG, fromB, fromA = region:GetTextColor()
+    fromR = tonumber(fromR)
+    if not fromR then
+        UI.textAnimations[region] = nil
+        region:SetTextColor(toR, toG, toB, toA)
+        return
+    end
+    fromG = tonumber(fromG) or fromR
+    fromB = tonumber(fromB) or fromR
+    fromA = tonumber(fromA) or 1
+    if math.abs(fromR - toR) < 0.001 and math.abs(fromG - toG) < 0.001
+        and math.abs(fromB - toB) < 0.001 and math.abs(fromA - toA) < 0.001 then
+        if not UI.textAnimations[region] then return end
+    end
+    UI.textAnimations[region] = {
+        elapsed = 0,
+        duration = duration,
+        fromR = fromR,
+        fromG = fromG,
+        fromB = fromB,
+        fromA = fromA,
+        toR = toR,
+        toG = toG,
+        toB = toB,
+        toA = toA,
     }
-    UI.animationDriver:Show()
+    showAnimationDriver()
 end
 
-function UI.DriveAnimations()
-    local now = GetTime()
+function UI.AnimateAlpha(region, target, options)
+    if not region or not region.SetAlpha then return end
+    target = math.max(0, math.min(1, tonumber(target) or 1))
+    if type(options) == "number" then options = { duration = options } end
+    options = options or {}
+    local duration = tonumber(options.duration) or UI.motion.hover
+    if not UI.motions[region] and (options.instant or duration <= 0) then
+        region:SetAlpha(target)
+        if options.onComplete then pcall(options.onComplete) end
+        return
+    end
+    local motion = ensureMotion(region)
+    local current = motion.alpha and motion.alpha.value
+        or (region.GetAlpha and tonumber(region:GetAlpha())) or 1
+    motion.onComplete = options.onComplete
+
+    if motion.alpha and math.abs(motion.alpha.to - target) < 0.0001 then
+        return
+    end
+    local delta = math.abs(target - current)
+    if options.instant or duration <= 0 or delta < 0.001 then
+        motion.alpha = nil
+        region:SetAlpha(target)
+        finishMotionIfIdle(region, motion)
+        return
+    end
+    motion.alpha = {
+        value = current,
+        from = current,
+        to = target,
+        elapsed = 0,
+        duration = math.max(0.06, duration * math.min(1, delta)),
+    }
+    showAnimationDriver()
+end
+
+function UI.AnimateScale(frame, target, options)
+    if not frame or not frame.SetScale then return end
+    target = tonumber(target) or 1
+    if type(options) == "number" then options = { response = options } end
+    options = options or {}
+    local motion = ensureMotion(frame)
+    local current = motion.scale and motion.scale.value
+        or (frame.GetScale and tonumber(frame:GetScale())) or 1
+    local velocity = motion.scale and motion.scale.velocity or 0
+    if options.onComplete ~= nil then motion.onComplete = options.onComplete end
+    if math.abs(target - current) < 0.0001 and math.abs(velocity) < 0.001 then
+        motion.scale = nil
+        frame:SetScale(target)
+        finishMotionIfIdle(frame, motion)
+        return
+    end
+    local preset = options.preset or UI.motion.release
+    local response = tonumber(options.response) or preset.response
+    local damping = tonumber(options.damping) or preset.damping
+    local tweenDuration = tonumber(options.duration)
+    if options.instant or response <= 0 then
+        motion.scale = nil
+        frame:SetScale(target)
+        finishMotionIfIdle(frame, motion)
+        return
+    end
+    if tweenDuration and tweenDuration > 0 then
+        motion.scale = {
+            value = current,
+            from = current,
+            target = target,
+            elapsed = 0,
+            duration = tweenDuration,
+            easing = options.easing or UI.EaseOut,
+        }
+        showAnimationDriver()
+        return
+    end
+    motion.scale = {
+        value = current,
+        velocity = velocity,
+        target = target,
+        response = response,
+        damping = damping,
+    }
+    showAnimationDriver()
+end
+
+function UI.CancelMotion(frame)
+    if not frame then return end
+    UI.motions[frame] = nil
+    if not next(UI.motions) and not next(UI.animations) and not next(UI.textAnimations) then
+        UI.animationDriver:Hide()
+    end
+end
+
+function UI.PlayMotion(frame, alphaFrom, alphaTo, scaleFrom, scaleTo, duration, options)
+    if not frame then return end
+    options = options or {}
+    duration = tonumber(duration) or UI.motion.panel
+    local motion = UI.motions[frame]
+    local wasAnimating = motion and (motion.alpha or motion.scale)
+    if not wasAnimating then
+        local initialAlpha = alphaFrom == nil and 0 or alphaFrom
+        frame:SetAlpha(initialAlpha)
+        frame:SetScale(tonumber(scaleFrom) or 1)
+    end
+    local liveAlpha = frame.GetAlpha and tonumber(frame:GetAlpha()) or tonumber(alphaFrom) or 0
+    local liveScale = frame.GetScale and tonumber(frame:GetScale()) or tonumber(scaleFrom) or 1
+    local targetAlpha = alphaTo == nil and liveAlpha or (tonumber(alphaTo) or 1)
+    local targetScale = scaleTo == nil and liveScale or (tonumber(scaleTo) or 1)
+    local preset = options.preset or UI.motion.present
+    local response = tonumber(options.response) or math.max(preset.response, duration * 1.18)
+    local damping = tonumber(options.damping) or preset.damping
+
+    UI.AnimateScale(frame, targetScale, {
+        response = response,
+        damping = damping,
+    })
+    UI.AnimateAlpha(frame, targetAlpha, {
+        duration = tonumber(options.alphaDuration) or math.max(0.14, duration * 0.82),
+        onComplete = options.onComplete,
+    })
+end
+
+function UI.Present(frame, options)
+    if not frame then return end
+    options = options or {}
+    local baseScale = tonumber(options.baseScale) or 1
+    local fromScale = baseScale * (tonumber(options.scaleFrom) or 0.96)
+    local alphaFrom = tonumber(options.alphaFrom) or 0.12
+    local existing = UI.motions[frame]
+    if not existing or (not existing.alpha and not existing.scale) then
+        frame:SetAlpha(alphaFrom)
+        frame:SetScale(fromScale)
+    end
+    local duration = tonumber(options.duration) or UI.motion.panel
+    UI.PlayMotion(frame, alphaFrom, 1, fromScale, baseScale, duration, {
+        response = options.response or UI.motion.present.response,
+        damping = options.damping or UI.motion.present.damping,
+        alphaDuration = options.alphaDuration or math.min(0.24, math.max(0.14, duration * 0.82)),
+        onComplete = options.onComplete,
+    })
+end
+
+function UI.Dismiss(frame, options)
+    if not frame then return end
+    options = options or {}
+    local baseScale = tonumber(options.baseScale) or 1
+    local toScale = baseScale * (tonumber(options.scaleTo) or 0.96)
+    local duration = tonumber(options.duration) or 0.18
+    UI.AnimateScale(frame, toScale, {
+        duration = duration,
+        easing = UI.EaseOut,
+    })
+    UI.AnimateAlpha(frame, 0, {
+        duration = tonumber(options.alphaDuration) or duration,
+        onComplete = function()
+            frame:Hide()
+            if options.onComplete then options.onComplete() end
+        end,
+    })
+end
+
+function UI.DriveAnimations(_, elapsed)
+    elapsed = math.max(0, math.min(0.1, tonumber(elapsed) or (1 / 60)))
     local active = false
 
     for frame, animation in pairs(UI.animations) do
-        local progress = math.min(1, (now - animation.start) / animation.duration)
-        local eased = 1 - (1 - progress) ^ 3
+        animation.elapsed = animation.elapsed + elapsed
+        local progress = math.min(1, animation.elapsed / animation.duration)
+        local eased = UI.EaseOut(progress)
         if progress >= 1 then
             UI.animations[frame] = nil
             UI.SetRoundedColors(frame, animation.toBg, animation.toBorder)
@@ -1481,30 +2084,98 @@ function UI.DriveAnimations()
         end
     end
 
-    for frame, motion in pairs(UI.motions) do
-        local progress = math.min(1, (now - motion.start) / motion.duration)
-        local eased = 1 - (1 - progress) ^ 3
-        frame:SetAlpha(motion.alphaFrom + (motion.alphaTo - motion.alphaFrom) * eased)
-        frame:SetScale(motion.scaleFrom + (motion.scaleTo - motion.scaleFrom) * eased)
+    for region, animation in pairs(UI.textAnimations) do
+        animation.elapsed = animation.elapsed + elapsed
+        local progress = math.min(1, animation.elapsed / animation.duration)
+        local eased = UI.EaseOut(progress)
+        region:SetTextColor(
+            animation.fromR + (animation.toR - animation.fromR) * eased,
+            animation.fromG + (animation.toG - animation.fromG) * eased,
+            animation.fromB + (animation.toB - animation.fromB) * eased,
+            animation.fromA + (animation.toA - animation.fromA) * eased)
         if progress >= 1 then
-            UI.motions[frame] = nil
-            frame:SetAlpha(motion.alphaTo)
-            frame:SetScale(motion.scaleTo)
+            UI.textAnimations[region] = nil
         else
             active = true
         end
     end
 
-    if not active then UI.animationDriver:Hide() end
+    for region, motion in pairs(UI.motions) do
+        local moving = false
+        if motion.alpha then
+            local alpha = motion.alpha
+            alpha.elapsed = alpha.elapsed + elapsed
+            local progress = math.min(1, alpha.elapsed / alpha.duration)
+            local eased = UI.EaseOut(progress)
+            alpha.value = alpha.from + (alpha.to - alpha.from) * eased
+            region:SetAlpha(alpha.value)
+            if progress >= 1 then
+                region:SetAlpha(alpha.to)
+                motion.alpha = nil
+            else
+                moving = true
+            end
+        end
+        if motion.scale then
+            local scale = motion.scale
+            if scale.duration then
+                scale.elapsed = scale.elapsed + elapsed
+                local progress = math.min(1, scale.elapsed / scale.duration)
+                local eased = (scale.easing or UI.EaseOut)(progress)
+                scale.value = scale.from + (scale.target - scale.from) * eased
+                region:SetScale(scale.value)
+                if progress >= 1 then
+                    region:SetScale(scale.target)
+                    motion.scale = nil
+                else
+                    moving = true
+                end
+            else
+                local value, velocity = UI.SpringStep(scale.value, scale.target,
+                    scale.velocity, elapsed, scale.response, scale.damping)
+                scale.value = value
+                scale.velocity = velocity
+                region:SetScale(value)
+                if value == scale.target and velocity == 0 then
+                    motion.scale = nil
+                else
+                    moving = true
+                end
+            end
+        end
+        if moving then
+            active = true
+        elseif motion.alpha == nil and motion.scale == nil then
+            completedMotions[#completedMotions + 1] = region
+        end
+    end
+    for index = 1, #completedMotions do
+        local region = completedMotions[index]
+        completedMotions[index] = nil
+        local motion = UI.motions[region]
+        if motion and not motion.alpha and not motion.scale then
+            UI.motions[region] = nil
+            if motion.onComplete then pcall(motion.onComplete) end
+        end
+    end
+
+    if not active and not next(UI.animations) and not next(UI.textAnimations)
+        and not next(UI.motions) then
+        UI.animationDriver:Hide()
+    end
 end
 
 UI.animationDriver:SetScript("OnUpdate", UI.DriveAnimations)
+end
 
 function UI.ApplyCard(frame, bg, border, radius)
     if not frame or not frame.CreateTexture then return false end
     bg = bg or UI.colors.panel
     border = border or UI.colors.border
     radius = radius or 8
+    frame._themeBgKey = UI.themeColorByTable[bg]
+    frame._themeBorderKey = UI.themeColorByTable[border]
+    UI.themeFrames[frame] = true
 
     local ok, err = pcall(function()
         if not frame._roundedBorder then
@@ -1546,6 +2217,8 @@ function UI.Label(parent, text, font, color, width)
     local label = parent:CreateFontString(nil, "OVERLAY", font or "GameFontHighlightSmall")
     label:SetText(text or "")
     color = color or UI.colors.text
+    local colorKey = UI.themeColorByTable[color]
+    if colorKey then UI.themeLabels[label] = colorKey end
     label:SetTextColor(color[1], color[2], color[3], color[4] or 1)
     if width then label:SetWidth(width) end
     label:SetJustifyH("LEFT")
@@ -1614,9 +2287,11 @@ function UI.Button(parent, text, width, height, kind)
             textColor = self.isHovered and UI.colors.accent or UI.colors.text
         end
 
-        UI.AnimateVisual(self, bg, border, duration or 0.14)
-        self.Text:SetTextColor(textColor[1], textColor[2], textColor[3], enabled and 1 or 0.42)
-        self:SetAlpha(enabled and 1 or 0.46)
+        duration = duration or UI.motion.hover
+        UI.AnimateVisual(self, bg, border, duration)
+        UI.AnimateTextColor(self.Text,
+            { textColor[1], textColor[2], textColor[3], enabled and 1 or 0.42 }, duration)
+        UI.AnimateAlpha(self, enabled and 1 or 0.46, { duration = duration })
     end
 
     button:SetScript("OnEnter", function(self)
@@ -1626,19 +2301,19 @@ function UI.Button(parent, text, width, height, kind)
     button:SetScript("OnLeave", function(self)
         self.isHovered = false
         self.isPressed = false
-        self:SetScale(1)
+        UI.AnimateScale(self, 1, UI.motion.release)
         self:RefreshVisual()
     end)
     button:SetScript("OnMouseDown", function(self)
         if not self:IsEnabled() then return end
         self.isPressed = true
-        self:SetScale(0.985)
-        self:RefreshVisual(0.06)
+        UI.AnimateScale(self, 0.97, UI.motion.press)
+        self:RefreshVisual(0.12)
     end)
     button:SetScript("OnMouseUp", function(self)
         self.isPressed = false
-        self:SetScale(1)
-        self:RefreshVisual()
+        UI.AnimateScale(self, 1, UI.motion.release)
+        self:RefreshVisual(0.18)
     end)
     button:SetScript("OnEnable", function(self) self:RefreshVisual() end)
     button:SetScript("OnDisable", function(self) self:RefreshVisual() end)
@@ -1648,6 +2323,7 @@ end
 
 function UI.Checkbox(parent, text, width, onClick)
     local check = CreateFrame("CheckButton", nil, parent)
+    UI.themeFrames[check] = true
     check:SetSize(width or 230, 28)
     check.isHovered = false
 
@@ -1676,11 +2352,40 @@ function UI.Checkbox(parent, text, width, onClick)
         local bg = checked and UI.colors.accent
             or (self.isHovered and UI.colors.panelHover or UI.colors.panelAlt)
         local border = (self.isHovered or checked) and UI.colors.accent or UI.colors.border
-        UI.AnimateVisual(self.Box, bg, border, duration or 0.14)
-        if self.Mark.SetShown then self.Mark:SetShown(checked) elseif checked then self.Mark:Show() else self.Mark:Hide() end
+        duration = duration or UI.motion.hover
+        UI.AnimateVisual(self.Box, bg, border, duration)
+        if duration <= 0 then
+            if self.Mark.SetShown then
+                self.Mark:SetShown(checked)
+            elseif checked then
+                self.Mark:Show()
+            else
+                self.Mark:Hide()
+            end
+            self.Mark:SetAlpha(checked and 1 or 0)
+            self.Mark:SetScale(checked and 1 or 0.72)
+        elseif checked then
+            self.Mark:Show()
+            UI.AnimateScale(self.Mark, 1, {
+                response = 0.24,
+                damping = 0.88,
+            })
+            UI.AnimateAlpha(self.Mark, 1, { duration = 0.16 })
+        else
+            UI.AnimateScale(self.Mark, 0.72, {
+                response = 0.20,
+                damping = 1.0,
+            })
+            UI.AnimateAlpha(self.Mark, 0, {
+                duration = 0.12,
+                onComplete = function()
+                    if not self:GetChecked() then self.Mark:Hide() end
+                end,
+            })
+        end
         local color = (self.isHovered or checked) and UI.colors.accent or UI.colors.text
-        self.Text:SetTextColor(color[1], color[2], color[3], enabled and 1 or 0.45)
-        self:SetAlpha(enabled and 1 or 0.55)
+        UI.AnimateTextColor(self.Text, { color[1], color[2], color[3], enabled and 1 or 0.45 }, duration)
+        UI.AnimateAlpha(self, enabled and 1 or 0.55, { duration = duration })
     end
 
     local nativeSetChecked = check.SetChecked
@@ -1695,14 +2400,14 @@ function UI.Checkbox(parent, text, width, onClick)
     end)
     check:SetScript("OnLeave", function(self)
         self.isHovered = false
-        self.Box:SetScale(1)
+        UI.AnimateScale(self.Box, 1, UI.motion.release)
         self:RefreshVisual()
     end)
     check:SetScript("OnMouseDown", function(self)
-        if self:IsEnabled() then self.Box:SetScale(0.92) end
+        if self:IsEnabled() then UI.AnimateScale(self.Box, 0.90, UI.motion.press) end
     end)
     check:SetScript("OnMouseUp", function(self)
-        self.Box:SetScale(1)
+        UI.AnimateScale(self.Box, 1, UI.motion.release)
     end)
     check:SetScript("OnClick", function(self)
         self:RefreshVisual()
@@ -1716,6 +2421,7 @@ end
 
 function UI.EditBox(parent, name, width, height, multiline)
     local edit = CreateFrame("EditBox", name, parent)
+    edit._focused = false
     edit:SetSize(width or 220, height or 32)
     edit:SetAutoFocus(false)
     edit:SetFontObject("ChatFontNormal")
@@ -1729,19 +2435,28 @@ function UI.EditBox(parent, name, width, height, multiline)
         edit:SetMaxLetters(80)
     end
     UI.ApplyCard(edit, UI.colors.panelAlt, UI.colors.border, 4)
+    function edit:RefreshVisual(duration)
+        local bg = self._focused and UI.colors.panelHover or UI.colors.panelAlt
+        local border = self._focused and UI.colors.accent or UI.colors.border
+        UI.AnimateVisual(self, bg, border, duration or 0)
+    end
     if edit.HookScript then
         edit:HookScript("OnEditFocusGained", function(self)
-            UI.AnimateVisual(self, UI.colors.panelHover, UI.colors.accent, 0.14)
+            self._focused = true
+            self:RefreshVisual(UI.motion.focus)
         end)
         edit:HookScript("OnEditFocusLost", function(self)
-            UI.AnimateVisual(self, UI.colors.panelAlt, UI.colors.border, 0.16)
+            self._focused = false
+            self:RefreshVisual(UI.motion.hover)
         end)
     else
         edit:SetScript("OnEditFocusGained", function(self)
-            UI.AnimateVisual(self, UI.colors.panelHover, UI.colors.accent, 0.14)
+            self._focused = true
+            self:RefreshVisual(UI.motion.focus)
         end)
         edit:SetScript("OnEditFocusLost", function(self)
-            UI.AnimateVisual(self, UI.colors.panelAlt, UI.colors.border, 0.16)
+            self._focused = false
+            self:RefreshVisual(UI.motion.hover)
         end)
     end
     return edit
@@ -1779,6 +2494,7 @@ function UI.CreateScroll(parent, name)
     if thumb then
         thumb:SetSize(7, 28)
         thumb:SetVertexColor(UI.colors.accent[1], UI.colors.accent[2], UI.colors.accent[3], 0.9)
+        UI.RegisterThemeRegion(thumb, "accent", "vertex", 0.9)
     end
 
     local updatingScrollRange = false
@@ -1833,6 +2549,7 @@ do
     local shade = dialog:CreateTexture(nil, "BACKGROUND")
     shade:SetAllPoints()
     SetSolidColor(shade, 0.015, 0.025, 0.040, 0.62)
+    shade:SetAlpha(0)
 
     local card = UI.CreateCard(dialog, UI.colors.panel, UI.colors.border, 8)
     card:SetSize(440, 190)
@@ -1857,35 +2574,59 @@ do
     local accept = UI.Button(card, "确定", 96, 32, "primary")
     accept:SetPoint("RIGHT", cancel, "LEFT", -8, 0)
 
-    local function HideConfirm()
-        dialog:Hide()
-        dialog:EnableKeyboard(false)
+    local function HideConfirm(runCallback)
+        if not dialog:IsShown() or dialog._isClosing then return end
+        local acceptCallback = UI.confirmAccept
+        local cancelCallback = UI.confirmCancel
         UI.confirmAccept = nil
+        UI.confirmCancel = nil
+        dialog._isClosing = true
+        dialog:EnableKeyboard(false)
+        UI.AnimateAlpha(shade, 0, { duration = 0.16 })
+        UI.Dismiss(card, {
+            duration = 0.20,
+            scaleTo = 0.96,
+            onComplete = function()
+                dialog:Hide()
+                dialog._isClosing = false
+                if runCallback then
+                    if acceptCallback then acceptCallback() end
+                elseif cancelCallback then
+                    cancelCallback()
+                end
+            end,
+        })
     end
 
-    cancel:SetScript("OnClick", HideConfirm)
-    accept:SetScript("OnClick", function()
-        local callback = UI.confirmAccept
-        HideConfirm()
-        if callback then callback() end
-    end)
+    cancel:SetScript("OnClick", function() HideConfirm(false) end)
+    accept:SetScript("OnClick", function() HideConfirm(true) end)
     dialog:SetScript("OnKeyDown", function(_, key)
-        if key == "ESCAPE" then HideConfirm() end
+        if key == "ESCAPE" then HideConfirm(false) end
     end)
 
     UI.confirmDialog = dialog
     UI.confirmCard = card
-    UI.ShowConfirm = function(titleText, messageText, acceptText, callback, danger)
+    UI.ShowConfirm = function(titleText, messageText, acceptText, callback, danger, cancelCallback, cancelText)
         title:SetText(titleText or "请确认")
         message:SetText(messageText or "")
         accept:SetText(acceptText or "确定")
+        cancel:SetText(cancelText or "取消")
         accept.kind = danger and "danger" or "primary"
         accept:RefreshVisual(0)
         UI.confirmAccept = callback
+        UI.confirmCancel = cancelCallback
+        dialog._isClosing = false
         dialog:Show()
+        card:Show()
         dialog:Raise()
         dialog:EnableKeyboard(true)
-        UI.PlayMotion(card, 0, 1, 0.96, 1, 0.18)
+        UI.AnimateAlpha(shade, 1, { duration = 0.20 })
+        UI.Present(card, {
+            duration = 0.28,
+            response = 0.32,
+            scaleFrom = 0.94,
+            alphaFrom = 0,
+        })
     end
 end
 
@@ -1906,6 +2647,7 @@ local function PlayAlertSound(force)
 end
 
 local popup = CreateFrame("Frame", "WhoAddLitePullPopup", UIParent)
+popup.hideToken = 0
 popup:SetSize(500, 126)
 popup:SetPoint("TOP", UIParent, "TOP", 0, -150)
 popup:SetFrameStrata("FULLSCREEN_DIALOG")
@@ -1946,36 +2688,21 @@ local popupFooter = popup:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall"
 popupFooter:SetPoint("BOTTOMLEFT", 18, 11)
 popupFooter:SetText(UI.hex.dim .. "点击此卡片查看对应开怪快照|r")
 
-popup.fadeAt = 0
-popup.popStartedAt = nil
-popup:SetScript("OnUpdate", function(self, elapsed)
-    if not self:IsShown() then return end
-    local now = GetTime()
-    if self.popStartedAt then
-        local progress = math.min(1, (now - self.popStartedAt) / 0.18)
-        local eased = 1 - (1 - progress) ^ 3
-        local baseScale = tonumber(settings.popupScale) or 1
-        self:SetAlpha(0.15 + 0.85 * eased)
-        self:SetScale(baseScale * (0.96 + 0.04 * eased))
-        if progress >= 1 then self.popStartedAt = nil end
-    end
-    if now < self.fadeAt then return end
-    local alpha = self:GetAlpha() - elapsed / 1.2
-    if alpha <= 0 then
-        self:SetAlpha(1)
-        self:SetScale(tonumber(settings.popupScale) or 1)
-        self.popStartedAt = nil
-        self:Hide()
-    else
-        self:SetAlpha(alpha)
-    end
-end)
-
 popup:SetScript("OnMouseUp", function()
+    popup.hideToken = popup.hideToken + 1
+    UI.Dismiss(popup, {
+        baseScale = tonumber(settings.popupScale) or 1,
+        duration = 0.16,
+        scaleTo = 0.97,
+    })
     if lastPopupRecord and SelectRecord then
         SelectRecord(lastPopupRecord)
         if SelectTab then SelectTab(1) end
-        if listFrame then listFrame:Show() end
+        if WhoAdd.EnsureMainFrameOnScreen then
+            WhoAdd.EnsureMainFrameOnScreen()
+        elseif listFrame then
+            listFrame:Show()
+        end
     end
 end)
 
@@ -2004,12 +2731,27 @@ local function ShowPullPopup(record, force)
         popup:SetHeight(126)
     end
 
-    popup:SetAlpha(0.15)
     local baseScale = tonumber(settings.popupScale) or 1
-    popup:SetScale(baseScale * 0.96)
-    popup.popStartedAt = GetTime()
-    popup.fadeAt = GetTime() + 5
+    popup.hideToken = popup.hideToken + 1
+    local token = popup.hideToken
     popup:Show()
+    popup:Raise()
+    UI.Present(popup, {
+        baseScale = baseScale,
+        duration = 0.30,
+        response = 0.34,
+        scaleFrom = 0.92,
+        alphaFrom = 0,
+    })
+    C_Timer.After(5, function()
+        if token ~= popup.hideToken or not popup:IsShown() then return end
+        popup.hideToken = popup.hideToken + 1
+        UI.Dismiss(popup, {
+            baseScale = tonumber(settings.popupScale) or baseScale,
+            duration = 0.28,
+            scaleTo = 0.97,
+        })
+    end)
     return true
 end
 
@@ -2952,6 +3694,7 @@ for _, definition in ipairs(resizeDefinitions) do
     grip:SetSize(12, 12)
     grip:SetPoint("CENTER")
     grip:SetVertexColor(UI.colors.accent[1], UI.colors.accent[2], UI.colors.accent[3], 0.58)
+    UI.RegisterThemeRegion(grip, "accent", "vertex", 0.58)
     grip:SetTexCoord(definition.textureX, 1 - definition.textureX,
         definition.textureY, 1 - definition.textureY)
 
@@ -3001,7 +3744,9 @@ do
 
     local closeButton = UI.Button(listFrame, "×", 32, 30, "ghost")
     closeButton:SetPoint("TOPRIGHT", -16, -14)
-    closeButton:SetScript("OnClick", function() listFrame:Hide() end)
+    closeButton:SetScript("OnClick", function()
+        if WhoAdd.DismissMainFrame then WhoAdd.DismissMainFrame() else listFrame:Hide() end
+    end)
 
     local headerDivider = UI.Divider(listFrame)
     headerDivider:SetPoint("TOPLEFT", 18, -66)
@@ -3040,7 +3785,8 @@ for index, tabDef in ipairs(tabDefs) do
     underline:SetHeight(2)
     underline:SetTexture(UI.ROUNDED_TEXTURE)
     underline:SetVertexColor(UI.colors.accent[1], UI.colors.accent[2], UI.colors.accent[3], 1)
-    underline:Hide()
+    UI.RegisterThemeRegion(underline, "accent", "vertex", 1)
+    underline:SetAlpha(0)
     tabUnderlines[index] = underline
 
     local page = CreateFrame("Frame", nil, listFrame)
@@ -3495,9 +4241,17 @@ local function SetReportStatus(text, tone)
 end
 
 local function HideReportPopup()
-    if not reportPopup then return end
-    reportPopup:Hide()
+    if not reportPopup or not reportPopup:IsShown() or reportPopup._isClosing then return end
+    reportPopup._isClosing = true
     reportPopup:EnableKeyboard(false)
+    UI.Dismiss(reportPopup, {
+        duration = 0.16,
+        response = 0.24,
+        scaleTo = 0.96,
+        onComplete = function()
+            reportPopup._isClosing = false
+        end,
+    })
 end
 
 local function ShowReportPopup(record)
@@ -3534,9 +4288,16 @@ local function ShowReportPopup(record)
         SetReportStatus("当前不在团队或小队中，无法通报此记录。", "error")
     end
 
+    reportPopup._isClosing = false
     reportPopup:Show()
     reportPopup:Raise()
     reportPopup:EnableKeyboard(true)
+    UI.Present(reportPopup, {
+        duration = 0.24,
+        response = 0.32,
+        scaleFrom = 0.94,
+        alphaFrom = 0.18,
+    })
 end
 
 local function CycleReportTarget()
@@ -3649,7 +4410,7 @@ for _, definition in ipairs(REPORT_TOKEN_DEFS) do
     end)
     chip:SetScript("OnDragStop", function(self)
         self:StopMovingOrSizing()
-        self:SetAlpha(1)
+        UI.AnimateAlpha(self, 1, { duration = UI.motion.focus })
         local key = self.tokenKey
         local oldIndex
         for index, tokenKey in ipairs(reportTokens) do
@@ -3834,10 +4595,11 @@ UpdateRecordSelection = function()
     for _, row in ipairs(recordRows) do
         if row:IsShown() then
             local selected = row.record == selectedRecord
-            row.accent:SetShown(selected)
+            row.accent:Show()
+            UI.AnimateAlpha(row.accent, selected and 1 or 0, { duration = UI.motion.hover })
             UI.AnimateVisual(row,
                 selected and UI.colors.panelHover or UI.colors.panelAlt,
-                selected and UI.colors.accent or UI.colors.border, 0.16)
+                selected and UI.colors.accent or UI.colors.border, UI.motion.hover)
         end
     end
 end
@@ -3894,7 +4656,8 @@ RefreshRecordList = function()
             row.accent:SetPoint("BOTTOMLEFT", 3, 5)
             row.accent:SetWidth(3)
             SetSolidColor(row.accent, UI.colors.accent[1], UI.colors.accent[2], UI.colors.accent[3], 1)
-            row.accent:Hide()
+            UI.RegisterThemeRegion(row.accent, "accent", "solid", 1)
+            row.accent:SetAlpha(0)
 
             row.label = row:CreateFontString(nil, "OVERLAY", "ChatFontNormal")
             row.label:SetPoint("TOPLEFT", 12, -6)
@@ -3904,16 +4667,20 @@ RefreshRecordList = function()
 
             row:SetScript("OnEnter", function(self)
                 if self.record ~= selectedRecord then
-                    UI.AnimateVisual(self, UI.colors.panelHover, UI.colors.accent, 0.14)
+                    UI.AnimateVisual(self, UI.colors.panelHover, UI.colors.accent, UI.motion.hover)
                 end
             end)
             row:SetScript("OnLeave", function(self)
                 if self.record ~= selectedRecord then
-                    UI.AnimateVisual(self, UI.colors.panelAlt, UI.colors.border, 0.16)
+                    UI.AnimateVisual(self, UI.colors.panelAlt, UI.colors.border, UI.motion.hover)
                 end
             end)
-            row:SetScript("OnMouseDown", function(self) self:SetScale(0.992) end)
-            row:SetScript("OnMouseUp", function(self) self:SetScale(1) end)
+            row:SetScript("OnMouseDown", function(self)
+                UI.AnimateScale(self, 0.985, UI.motion.press)
+            end)
+            row:SetScript("OnMouseUp", function(self)
+                UI.AnimateScale(self, 1, UI.motion.release)
+            end)
             recordRows[slot] = row
         end
 
@@ -3982,6 +4749,7 @@ ResetWhoAddSettings = function()
     settings.popupEnabled = true
     settings.popupScale = 1
     settings.includeDistance = true
+    settings.theme = UI.ApplyTheme("classic", true, true)
     if type(WhoAddDB.minimap) ~= "table" then WhoAddDB.minimap = {} end
     WhoAddDB.minimap.minimapPos = 225
     WhoAddDB.minimap.hide = false
@@ -4030,6 +4798,9 @@ settingsLeftCard:SetWidth(480)
 local settingsRightCard = UI.CreateCard(settingsPage, UI.colors.panel, UI.colors.border)
 settingsRightCard:SetPoint("TOPLEFT", settingsLeftCard, "TOPRIGHT", 12, 0)
 settingsRightCard:SetPoint("BOTTOMRIGHT", 0, 0)
+local themeButton
+local SyncThemeButton
+local SyncThemeCharm
 
 local function CreateSettingLabel(parent, text, x, y, template)
     local label = UI.Label(parent, text, template or "GameFontNormal")
@@ -4202,6 +4973,7 @@ templateEditor:Hide()
 local templateEditorShade = templateEditor:CreateTexture(nil, "BACKGROUND")
 templateEditorShade:SetAllPoints()
 SetSolidColor(templateEditorShade, 0.015, 0.025, 0.040, 0.68)
+templateEditorShade:SetAlpha(0)
 
 templateEditorCard = UI.CreateCard(templateEditor, UI.colors.panel, UI.colors.border, 8)
 templateEditorCard:SetSize(780, 580)
@@ -4417,7 +5189,7 @@ for index, definition in ipairs(TEMPLATE_TOKEN_DEFS) do
         self:StartMoving()
     end)
     chip:SetScript("OnDragStop", function(self)
-        self:SetAlpha(1)
+        UI.AnimateAlpha(self, 1, { duration = UI.motion.focus })
         FinishChipDrag(self)
     end)
     chip:Hide()
@@ -4437,8 +5209,18 @@ recommendTemplateButton:SetScript("OnClick", function()
 end)
 
 local function HideTemplateEditor()
-    templateEditor:Hide()
+    if not templateEditor:IsShown() or templateEditor._isClosing then return end
+    templateEditor._isClosing = true
     templateEditor:EnableKeyboard(false)
+    UI.AnimateAlpha(templateEditorShade, 0, { duration = 0.16 })
+    UI.Dismiss(templateEditorCard, {
+        duration = 0.22,
+        scaleTo = 0.95,
+        onComplete = function()
+            templateEditor:Hide()
+            templateEditor._isClosing = false
+        end,
+    })
 end
 
 templateEditorClose:SetScript("OnClick", HideTemplateEditor)
@@ -4449,10 +5231,18 @@ end)
 
 OpenTemplateEditor = function()
     RefreshTemplateEditor()
+    templateEditor._isClosing = false
+    templateEditorCard:Show()
     templateEditor:Show()
     templateEditor:Raise()
     templateEditor:EnableKeyboard(true)
-    UI.PlayMotion(templateEditorCard, 0, 1, 0.96, 1, 0.18)
+    UI.AnimateAlpha(templateEditorShade, 1, { duration = 0.20 })
+    UI.Present(templateEditorCard, {
+        duration = 0.30,
+        response = 0.32,
+        scaleFrom = 0.94,
+        alphaFrom = 0,
+    })
 end
 
 SyncTemplateBuilderUI = function()
@@ -4508,6 +5298,603 @@ do
     local rightDivider = UI.Divider(settingsRightCard)
     rightDivider:SetPoint("TOPLEFT", 16, -56)
     rightDivider:SetPoint("TOPRIGHT", -16, -56)
+
+    local themeTooltipActive = false
+    local themeMarqueeRunning = false
+    local themeMarqueeOriginalTheme
+    local themeMarquee
+    local themeCancelSkull
+    local themeWarningOpen = false
+    local themeEggClicks = {}
+    local themeCharmScale = 0.78
+    local legacyCharmScale = 0.34
+    local overviewCharmHost
+    local overviewCharacters
+    local raidAlertCharmHost
+    local raidAlertCharacters
+
+    local function RefreshThemeTooltip()
+        if not themeTooltipActive or not themeButton then return end
+        GameTooltip:SetOwner(themeButton, "ANCHOR_TOP")
+        GameTooltip:ClearLines()
+        local themeKey = themeMarqueeRunning and UI.currentTheme or settings.theme
+        local theme = UI.themes[themeKey] or UI.themes.classic
+        GameTooltip:AddLine("界面配色方案", 1, 1, 1)
+        GameTooltip:AddLine("当前：" .. theme.label, 1, 0.82, 0)
+        GameTooltip:AddLine("左键下一套 / 右键上一套，立即保存。", 1, 0.82, 0, true)
+        local names = {}
+        for _, key in ipairs(UI.themeOrder) do
+            names[#names + 1] = UI.themes[key].label
+        end
+        GameTooltip:AddLine("可选：" .. table.concat(names, " / "), 1, 0.82, 0, true)
+        GameTooltip:Show()
+    end
+
+    themeButton = UI.Button(settingsLeftCard, "", 132, 24, "secondary")
+    themeButton:SetPoint("TOPRIGHT", -16, -10)
+    themeButton:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    SyncThemeButton = function()
+        local themeKey = themeMarqueeRunning and UI.currentTheme or settings.theme
+        local theme = UI.themes[themeKey] or UI.themes.classic
+        themeButton:SetText("配色：" .. theme.label)
+        if SyncThemeCharm then SyncThemeCharm(true) end
+    end
+
+    local function EnsureThemeMarquee()
+        if themeMarquee then return themeMarquee end
+        local frame = CreateFrame("Frame", nil, UIParent)
+        frame:SetFrameStrata("FULLSCREEN_DIALOG")
+        frame:SetSize(1000, 340)
+        frame:SetPoint("CENTER", UIParent, "CENTER", 0, 20)
+        frame:EnableMouse(false)
+        frame:Hide()
+
+        local fontPath = GameFontNormalLarge and GameFontNormalLarge:GetFont()
+        if type(fontPath) ~= "string" or fontPath == "" then
+            fontPath = STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
+        end
+        local neonColors = {
+            { 1.00, 0.34, 0.82 }, { 0.30, 0.94, 1.00 },
+            { 1.00, 0.78, 0.34 }, { 1.00, 0.26, 0.46 },
+            { 0.42, 0.94, 1.00 }, { 1.00, 0.45, 0.34 },
+            { 0.76, 0.58, 1.00 }, { 0.45, 1.00, 0.72 },
+            { 0.58, 0.82, 1.00 }, { 1.00, 0.66, 0.84 },
+        }
+        local lines = {
+            { "ＮＥＲＶ　／　人類補完計画　／　ＨＵＭＡＮ　ＩＮＳＴＲＵＭＥＮＴＡＬＩＴＹ", 30 },
+            { "第壱話　使徒、襲来　／　ＡＮＧＥＬ　ＡＴＴＡＣＫ", 26 },
+            { "残酷な天使のテーゼ　／　ＴＨＥ　ＴＨＥＳＩＳ", 28 },
+            { "初号機、暴走　／　ＢＥＲＳＥＲＫ　ＭＯＤＥ", 32 },
+            { "綾波レイ　／　ＡＹＡＮＡＭＩ　ＲＥＩ　／　零号機", 26 },
+            { "惣流・アスカ・ラングレー　／　ＥＶＡＮＧＥＬＩＯＮ　ＵＮＩＴ－０２", 28 },
+            { "渚カヲル　／　ＫＡＷＯＲＵ　ＮＡＧＩＳＡ", 28 },
+            { "碇シンジ　／　ＥＮＴＲＹ　ＰＬＵＧ　ＳＹＮＣ　４００％", 28 },
+            { "Ａ．Ｔ．フィールド全開　／　絶対領域　／　ＡＴ　ＦＩＥＬＤ", 30 },
+            { "ＭＡＧＩ　ＳＹＳＴＥＭ　／　赤木リツコ　／　ＥＰＩＳＯＤＥ　０１", 26 },
+            { "ＤＩＲＡＣ　ＳＥＡ　／　生命の樹　／　ＬＯＮＧＩＮＵＳ", 28 },
+            { "第弐話　見知らぬ、天井　／　ＡＮＧＥＬ　ＡＴＴＡＣＫ　ＴＯＫＹＯ－３", 30 },
+            { "屋島作戦　／　陽電子砲　／　ＰＯＳＩＴＲＯＮ　ＲＩＦＬＥ", 28 },
+            { "第五使徒　ラミエル　／　ＲＡＭＩＥＬ　／　八面体", 30 },
+            { "第六使徒　ガギエル　／　ＧＡＧＨＩＥＬ　／　魚型使徒", 26 },
+            { "第十四使徒　ゼルエル　／　ＺＥＲＵＥＬ　／　最強の使徒", 30 },
+            { "人類補完計画　／　ＴＨＩＲＤ　ＩＭＰＡＣＴ　／　ＬＣＬ", 28 },
+            { "ネルフ本部　／　ＧＥＯＦＲＯＮＴ　／　ＮＥＲＶ　ＨＱ", 30 },
+            { "第弐新東京市　／　ＴＯＫＹＯ－３　／　特務機関", 26 },
+            { "朗基努斯の槍　／　ＳＰＥＡＲ　ＯＦ　ＬＯＮＧＩＮＵＳ", 30 },
+            { "葛城ミサト　／　ＯＰＥＲＡＴＩＯＮ　ＹＡＳＨＩＭＡ", 28 },
+            { "赤木リツコ　／　ＡＫＡＧＩ　ＲＩＴＳＵＫＯ　／　ＭＡＧＩ－０１", 26 },
+            { "碇ゲンドウ　／　ＩＫＡＲＩ　ＧＥＮＤＯ　／　ＨＵＭＡＮ　ＰＲＯＪＥＣＴ", 28 },
+            { "惣流・アスカ　／　ＴＨＥ　ＢＥＡＳＴ　／　ＥＶＡ－０２", 28 },
+            { "第弐形態　／　ＥＶＡ－０１　／　暴走", 32 },
+            { "フラクタル　／　ＦＲＡＣＴＡＬ　／　ＡＢＳＯＬＵＴＥ　ＴＥＲＲＯＲ　ＦＩＥＬＤ", 28 },
+            { "魂の座　／　ＳＯＵＬ　ＣＨＡＭＢＥＲ　／　ＣＯＲＥ", 26 },
+            { "使徒、来襲　／　ＡＮＧＥＬＳ　／　第三次接触", 30 },
+        }
+        local definitions = {}
+        for index, entry in ipairs(lines) do
+            definitions[index] = {
+                text = entry[1],
+                size = entry[2],
+                speed = 190 + ((index * 37) % 125),
+                color = neonColors[((index - 1) % #neonColors) + 1],
+                wobble = 3 + (index % 3),
+                wobbleSpeed = 2.1 + ((index % 5) * 0.23),
+            }
+        end
+        local rows = {}
+        for index = 1, 8 do
+            local row = CreateFrame("Frame", nil, frame)
+            row:SetSize(20, 20)
+            row:SetFrameLevel(frame:GetFrameLevel() + 4)
+            local cyan = row:CreateFontString(nil, "OVERLAY")
+            local magenta = row:CreateFontString(nil, "OVERLAY")
+            local main = row:CreateFontString(nil, "OVERLAY")
+            for _, layer in ipairs({ cyan, magenta, main }) do
+                layer:SetFont(fontPath, 28, "OUTLINE")
+            end
+            cyan:SetPoint("CENTER", -3, 0)
+            magenta:SetPoint("CENTER", 3, 0)
+            main:SetPoint("CENTER", 0, 0)
+            cyan:SetTextColor(0.12, 0.92, 1.00, 0.78)
+            magenta:SetTextColor(1.00, 0.12, 0.68, 0.78)
+            rows[index] = {
+                frame = row,
+                cyan = cyan,
+                magenta = magenta,
+                main = main,
+                fontPath = fontPath,
+                width = 360,
+                x = 0,
+                y = 0,
+            }
+        end
+        local characterCell = 3
+        local pixelTokens = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+        WhoAdd.DrawPixelSprite = function(sprite, definition, cell)
+            local palette = definition.palette or {}
+            local tokenLookup = {}
+            for index = 1, #pixelTokens do
+                tokenLookup[pixelTokens:sub(index, index)] = palette[index]
+            end
+            for rowIndex, row in ipairs(definition.rows or {}) do
+                local column = 1
+                while column <= #row do
+                    local token = row:sub(column, column)
+                    local last = column
+                    while last < #row and row:sub(last + 1, last + 1) == token do
+                        last = last + 1
+                    end
+                    local color = token ~= "." and tokenLookup[token] or nil
+                    if color then
+                        local texture = sprite:CreateTexture(nil, "ARTWORK")
+                        SetSolidColor(texture, color[1], color[2], color[3], color[4] or 1)
+                        texture:SetPoint("TOPLEFT", (column - 1) * cell, -(rowIndex - 1) * cell)
+                        texture:SetSize((last - column + 1) * cell, cell)
+                    end
+                    column = last + 1
+                end
+            end
+        end
+
+        WhoAdd.BuildPixelSprite = function(parent, definition, scale, point, relativePoint, x, y, levelOffset)
+            local width = definition and tonumber(definition.width) or 54
+            local height = definition and tonumber(definition.height) or 52
+            local sprite = CreateFrame("Frame", nil, parent)
+            sprite:SetSize(width * characterCell, height * characterCell)
+            sprite:SetPoint(point or "CENTER", parent, relativePoint or point or "CENTER", x or 0, y or 0)
+            sprite:SetFrameLevel(parent:GetFrameLevel() + (levelOffset or 20))
+            sprite:EnableMouse(false)
+            sprite:SetAlpha(0)
+            sprite:SetScale(scale or 1)
+            sprite:Hide()
+            if definition then
+                WhoAdd.DrawPixelSprite(sprite, definition, characterCell)
+            end
+            return sprite
+        end
+
+        local function BuildCharacterSprite(key, parent)
+            local definition = type(WhoAddChibiSprites) == "table" and WhoAddChibiSprites[key] or nil
+            return WhoAdd.BuildPixelSprite(parent or listFrame, definition, themeCharmScale,
+                "BOTTOM", "TOPLEFT", 480, -14, 20)
+        end
+
+        local characters = {}
+        for _, key in ipairs({ "crimson", "violet", "ice" }) do
+            characters[key] = BuildCharacterSprite(key)
+        end
+        themeMarquee = {
+            frame = frame,
+            rows = rows,
+            definitions = definitions,
+            characters = characters,
+            elapsed = 0,
+            themeTimer = 0,
+            themeInterval = 0.38,
+            themeIndex = 1,
+        }
+        themeMarquee.BuildChibiSet = function()
+            local set = {}
+            for _, key in ipairs({ "crimson", "violet", "ice" }) do
+                set[key] = BuildCharacterSprite(key, listFrame)
+            end
+            return set
+        end
+        UI.themeMarquee = themeMarquee
+        return themeMarquee
+    end
+
+    local function EnsureThemeCancelSkull()
+        if themeCancelSkull then return themeCancelSkull end
+        local cell = 10
+        local rows = {
+            "........#####........",
+            "......#########......",
+            "....#############....",
+            "...###############...",
+            "..#################..",
+            ".###################.",
+            ".###################.",
+            "###OOOOOO###OOOOOO###",
+            "##OOOOOOOO#OOOOOOOO##",
+            "##OOCCOOOO#OOOOCCOO##",
+            "##OOCCOOOO#OOOOCCOO##",
+            "###OOOOOO###OOOOOO###",
+            "##########O##########",
+            "#########OOO#########",
+            "#########O#O#########",
+            "....#############....",
+            "....###.#.#.#.###....",
+        }
+        local frame = CreateFrame("Frame", nil, UIParent)
+        frame:SetSize(#rows[1] * cell, #rows * cell)
+        frame:SetPoint("CENTER", UIParent, "CENTER", 0, 20)
+        frame:SetFrameStrata("FULLSCREEN_DIALOG")
+        frame:EnableMouse(false)
+        frame:SetAlpha(0)
+        frame:Hide()
+
+        local palette = {
+            ["#"] = { 0.98, 0.96, 0.90, 1.00 },
+            O = { 0.025, 0.035, 0.055, 1.00 },
+            C = { 0.28, 0.92, 1.00, 1.00 },
+        }
+        local function AddRun(character, firstColumn, count, rowIndex, shadow)
+            local texture = frame:CreateTexture(nil, shadow and "BACKGROUND" or "ARTWORK")
+            if shadow then
+                SetSolidColor(texture, 0.015, 0.020, 0.035, 0.86)
+            else
+                local color = palette[character]
+                SetSolidColor(texture, color[1], color[2], color[3], color[4])
+            end
+            local offset = shadow and 6 or 0
+            texture:SetPoint("TOPLEFT", (firstColumn - 1) * cell + offset,
+                -(rowIndex - 1) * cell - offset)
+            texture:SetSize(count * cell + (shadow and 1 or 0), cell + (shadow and 1 or 0))
+        end
+        for rowIndex, row in ipairs(rows) do
+            local column = 1
+            while column <= #row do
+                local character = row:sub(column, column)
+                local last = column
+                while last < #row and row:sub(last + 1, last + 1) == character do
+                    last = last + 1
+                end
+                if character ~= "." then
+                    local count = last - column + 1
+                    AddRun(character, column, count, rowIndex, true)
+                    AddRun(character, column, count, rowIndex, false)
+                end
+                column = last + 1
+            end
+        end
+        themeCancelSkull = { frame = frame }
+        UI.themeCancelSkull = themeCancelSkull
+        return themeCancelSkull
+    end
+
+    local function HideThemeCancelSkull()
+        if not themeCancelSkull or not themeCancelSkull.frame then return end
+        themeCancelSkull.frame:SetScript("OnUpdate", nil)
+        themeCancelSkull.frame:SetAlpha(0)
+        themeCancelSkull.frame:SetScale(1)
+        themeCancelSkull.frame:Hide()
+    end
+
+    local function ShowThemeCancelSkull()
+        local skull = EnsureThemeCancelSkull()
+        local frame = skull.frame
+        frame:SetScript("OnUpdate", nil)
+        frame.elapsed = 0
+        frame:SetScale(1)
+        frame:SetAlpha(1)
+        frame:Show()
+        frame:Raise()
+        frame:SetScript("OnUpdate", function(self, elapsed)
+            elapsed = math.max(0, math.min(0.1, tonumber(elapsed) or (1 / 60)))
+            self.elapsed = (self.elapsed or 0) + elapsed
+            if self.elapsed >= 3 then
+                self:SetScript("OnUpdate", nil)
+                self:SetAlpha(0)
+                self:SetScale(1)
+                self:Hide()
+                return
+            end
+            local bright = math.floor(self.elapsed / 0.16) % 2 == 0
+            self:SetAlpha(bright and 1 or 0.10)
+            self:SetScale(bright and 1.025 or 0.985)
+        end)
+    end
+
+    local function StopThemeMarquee()
+        themeMarqueeRunning = false
+        local state = themeMarquee
+        if state and state.frame then
+            state.frame:SetScript("OnUpdate", nil)
+            state.frame:Hide()
+        end
+        local restoreTheme = themeMarqueeOriginalTheme or settings.theme
+        themeMarqueeOriginalTheme = nil
+        if UI.currentTheme ~= restoreTheme then
+            UI.ApplyTheme(restoreTheme, true, false)
+        end
+        SyncThemeButton()
+        RefreshThemeTooltip()
+        ShowThemeCancelSkull()
+    end
+
+    local function SyncCharmSet(sprites, activeKey, animate, scale)
+        if not sprites then return end
+        for key, sprite in pairs(sprites) do
+            if key == activeKey then
+                if not sprite:IsShown() then
+                    sprite:Show()
+                    if animate and UI.PlayMotion then
+                        UI.PlayMotion(sprite, 0, 1, scale * 0.80, scale, 0.24, {
+                            response = UI.motion.present.response,
+                            damping = UI.motion.present.damping,
+                        })
+                    else
+                        sprite:SetAlpha(1)
+                        sprite:SetScale(scale)
+                    end
+                end
+            else
+                if UI.CancelMotion then UI.CancelMotion(sprite) end
+                sprite:Hide()
+                sprite:SetAlpha(0)
+                sprite:SetScale(scale)
+            end
+        end
+    end
+
+    SyncThemeCharm = function(animate)
+        local allowed = type(WhoAddDB) == "table" and WhoAddDB.easterEggConsent == true
+        local activeKey = allowed and UI.currentTheme or nil
+        if activeKey ~= "crimson" and activeKey ~= "violet" and activeKey ~= "ice" then
+            activeKey = nil
+        end
+        local state = themeMarquee
+        if activeKey and not state and listFrame then
+            state = EnsureThemeMarquee()
+        end
+        if state and state.characters then
+            SyncCharmSet(state.characters, activeKey, animate, themeCharmScale)
+        end
+        SyncCharmSet(overviewCharacters,
+            (overviewCharmHost and overviewCharmHost:IsShown()) and activeKey or nil,
+            animate, themeCharmScale)
+        SyncCharmSet(raidAlertCharacters, raidAlertCharmHost and activeKey or nil,
+            animate, legacyCharmScale)
+    end
+    WhoAdd.SyncThemeCharm = SyncThemeCharm
+
+    WhoAdd.SetThemeCharmHost = function(hostId, parent)
+        if hostId == "overview" then
+            overviewCharmHost = parent
+            if parent then
+                local state = themeMarquee or EnsureThemeMarquee()
+                if not overviewCharacters and state.BuildChibiSet then
+                    overviewCharacters = state.BuildChibiSet()
+                end
+                if overviewCharacters then
+                    for _, sprite in pairs(overviewCharacters) do
+                        if UI.CancelMotion then UI.CancelMotion(sprite) end
+                        sprite:SetParent(parent)
+                        sprite:ClearAllPoints()
+                        sprite:SetPoint("BOTTOM", parent, "TOPLEFT", 480, -14)
+                        sprite:SetFrameLevel(parent:GetFrameLevel() + 20)
+                        sprite:Hide()
+                        sprite:SetAlpha(0)
+                        sprite:SetScale(themeCharmScale)
+                    end
+                end
+            end
+        elseif hostId == "raidAlert" then
+            raidAlertCharmHost = parent
+            if parent then
+                if not themeMarquee then EnsureThemeMarquee() end
+                if not raidAlertCharacters then
+                    local set = {}
+                    for _, key in ipairs({ "crimson", "violet", "ice" }) do
+                        local definition = type(WhoAddLegacySprites) == "table"
+                            and WhoAddLegacySprites[key] or nil
+                        if definition then
+                            set[key] = WhoAdd.BuildPixelSprite(parent, definition,
+                                legacyCharmScale, "RIGHT", "LEFT", 29, 0, 20)
+                        end
+                    end
+                    raidAlertCharacters = set
+                else
+                    for _, sprite in pairs(raidAlertCharacters) do
+                        if UI.CancelMotion then UI.CancelMotion(sprite) end
+                        sprite:SetParent(parent)
+                        sprite:ClearAllPoints()
+                        sprite:SetPoint("RIGHT", parent, "LEFT", 29, 0)
+                        sprite:SetFrameLevel(parent:GetFrameLevel() + 20)
+                        sprite:Hide()
+                        sprite:SetAlpha(0)
+                        sprite:SetScale(legacyCharmScale)
+                    end
+                end
+            end
+        end
+        SyncThemeCharm(true)
+    end
+
+    local function SyncThemeCharacters(state, animate)
+        if not state or not state.characters then return end
+        if SyncThemeCharm then SyncThemeCharm(animate) end
+    end
+
+    local function UpdateThemeMarquee(self, elapsed)
+        local state = themeMarquee
+        if not themeMarqueeRunning or not state then return end
+        elapsed = math.max(0, math.min(0.1, tonumber(elapsed) or (1 / 60)))
+        state.elapsed = state.elapsed + elapsed
+        local now = state.elapsed
+        local fadeIn = math.min(1, now / 0.18)
+        self:SetAlpha(fadeIn)
+
+        state.themeTimer = state.themeTimer + elapsed
+        if state.themeTimer >= state.themeInterval then
+            state.themeTimer = 0
+            state.themeIndex = (state.themeIndex % #UI.themeOrder) + 1
+            UI.ApplyTheme(UI.themeOrder[state.themeIndex], true, false)
+            SyncThemeButton()
+            RefreshThemeTooltip()
+            SyncThemeCharacters(state, true)
+        end
+
+        local width = self:GetWidth() or 1000
+        for index, row in ipairs(state.rows) do
+            local definition = row.definition
+            row.x = row.x - definition.speed * elapsed
+            local outer = width / 2 + row.width / 2 + 70
+            if row.x < -outer then row.x = outer end
+            local wobble = math.sin(now * definition.wobbleSpeed + index * 1.37) * definition.wobble
+            row.frame:SetPoint("CENTER", self, "CENTER", row.x, row.y + wobble)
+            local jitter = math.sin(now * 20 + index * 2.1) * 1.8
+            row.cyan:ClearAllPoints()
+            row.cyan:SetPoint("CENTER", -3 + jitter, 0)
+            row.magenta:ClearAllPoints()
+            row.magenta:SetPoint("CENTER", 3 - jitter, 0)
+        end
+    end
+
+    local function StartThemeMarquee()
+        themeMarqueeOriginalTheme = settings.theme
+        themeMarqueeRunning = true
+        themeEggClicks = {}
+        HideThemeCancelSkull()
+        local state = EnsureThemeMarquee()
+        local screenWidth = UIParent:GetWidth() or 1920
+        local width = math.max(620, math.min(1200, screenWidth - 100))
+        state.frame:SetSize(width, 460)
+        state.frame:ClearAllPoints()
+        state.frame:SetPoint("CENTER", UIParent, "CENTER", 0, 20)
+        state.frame:SetAlpha(0)
+        state.frame:Show()
+        state.frame:Raise()
+        state.elapsed = 0
+        state.themeTimer = 0
+        state.themeInterval = 0.38
+        state.themeIndex = 1
+        for index, key in ipairs(UI.themeOrder) do
+            if key == UI.currentTheme then state.themeIndex = index break end
+        end
+        local drawOrder = {}
+        for index = 1, #state.definitions do drawOrder[index] = index end
+        for index = #drawOrder, 2, -1 do
+            local swapIndex = math.random(index)
+            drawOrder[index], drawOrder[swapIndex] = drawOrder[swapIndex], drawOrder[index]
+        end
+        for index, row in ipairs(state.rows) do
+            local definition = state.definitions[drawOrder[index]]
+            row.definition = definition
+            for _, layer in ipairs({ row.cyan, row.magenta, row.main }) do
+                layer:SetFont(row.fontPath, definition.size, "OUTLINE")
+                layer:SetText(definition.text)
+            end
+            row.main:SetTextColor(definition.color[1], definition.color[2],
+                definition.color[3], 1)
+            local measured = row.main.GetStringWidth and row.main:GetStringWidth() or 360
+            if type(measured) ~= "number" or measured <= 0 then measured = 360 end
+            row.width = measured
+            row.y = 180 - (index - 1) * 51 + math.random(-6, 6)
+            row.x = width * 0.40 + 120 - (index - 1) * (width * 0.07)
+                + math.random(-35, 35)
+            row.frame:SetPoint("CENTER", state.frame, "CENTER", row.x, row.y)
+        end
+        SyncThemeCharacters(state, false)
+        state.frame:SetScript("OnUpdate", UpdateThemeMarquee)
+        SyncThemeButton()
+        RefreshThemeTooltip()
+        return true
+    end
+
+    local function RegisterThemeEggClick()
+        local now = GetTime()
+        for index = #themeEggClicks, 1, -1 do
+            if now - themeEggClicks[index] > 2.2 then
+                table.remove(themeEggClicks, index)
+            end
+        end
+        themeEggClicks[#themeEggClicks + 1] = now
+        if #themeEggClicks >= 6 then
+            themeEggClicks = {}
+            return true
+        end
+        return false
+    end
+
+    local function RequestThemeMarquee()
+        local consent
+        if type(WhoAddDB) == "table" then
+            consent = WhoAddDB.easterEggConsent
+        end
+        if consent == true then
+            StartThemeMarquee()
+            return
+        end
+        if themeWarningOpen then return end
+        local function SaveConsent(value)
+            if type(WhoAddDB) ~= "table" then WhoAddDB = {} end
+            WhoAddDB.easterEggConsent = value == true and true or nil
+            if WhoAdd.Runtime and WhoAdd.Runtime.SaveSettings then
+                pcall(WhoAdd.Runtime.SaveSettings, true)
+            end
+        end
+        themeWarningOpen = true
+        UI.ShowConfirm(
+            "光敏性癫痫警告",
+            "接下来可能出现快速闪烁、颜色切换与滚动画面，可能诱发光敏性癫痫发作。如您或同看者曾有癫痫、光敏反应或类似病史，请选择“不要显示”。选择“不要显示”仅跳过本次，下次触发时仍会再次询问；只有选择“我已知情并继续”后才会永久记住授权。",
+            "我已知情并继续",
+            function()
+                themeWarningOpen = false
+                SaveConsent(true)
+                StartThemeMarquee()
+            end,
+            false,
+            function()
+                themeWarningOpen = false
+                SaveConsent(false)
+            end,
+            "不要显示")
+    end
+
+    themeButton:SetScript("OnClick", function(_, button)
+        if themeMarqueeRunning then
+            if RegisterThemeEggClick() then StopThemeMarquee() end
+            return
+        end
+        local index = 1
+        for i, key in ipairs(UI.themeOrder) do
+            if key == settings.theme then index = i break end
+        end
+        local step = button == "RightButton" and -1 or 1
+        local nextIndex = ((index - 1 + step) % #UI.themeOrder) + 1
+        local nextKey = UI.themeOrder[nextIndex]
+        if WhoAdd.SetTheme then
+            WhoAdd.SetTheme(nextKey)
+        else
+            settings.theme = UI.ApplyTheme(nextKey, true, true)
+            SaveSettings()
+        end
+        SyncThemeButton()
+        RefreshThemeTooltip()
+        if RegisterThemeEggClick() then RequestThemeMarquee() end
+    end)
+    themeButton:SetScript("OnEnter", function()
+        themeTooltipActive = true
+        RefreshThemeTooltip()
+    end)
+    themeButton:SetScript("OnLeave", function()
+        themeTooltipActive = false
+        GameTooltip_Hide()
+    end)
+    SyncThemeButton()
 end
 
 CreateSettingLabel(settingsRightCard, "通报方式（可多选）", 16, -70)
@@ -4666,6 +6053,7 @@ SyncSettingsUI = function()
         popupScaleValue:SetText(string.format("%d%%",
             math.floor((tonumber(settings.popupScale) or 1) * 100 + 0.5)))
     end
+    if SyncThemeButton then SyncThemeButton() end
     soundCheck:SetChecked(settings.soundEnabled)
 end
 end
@@ -4837,13 +6225,20 @@ UpdateWindowPosition = function()
     end
 end
 
-local function EnsureMainFrameOnScreen()
+function WhoAdd.EnsureMainFrameOnScreen()
     local wasShown = listFrame:IsShown()
-    listFrame:SetAlpha(1)
+    local wasDismissing = listFrame._isDismissing == true
+    listFrame._isDismissing = false
     listFrame:Show()
     listFrame:Raise()
-    if not wasShown then
-        UI.PlayMotion(listFrame, 0, 1, 0.985, 1, 0.18)
+    if WhoAdd.SyncThemeCharm then WhoAdd.SyncThemeCharm(false) end
+    if not wasShown or wasDismissing then
+        UI.Present(listFrame, {
+            duration = 0.30,
+            response = 0.36,
+            scaleFrom = 0.975,
+            alphaFrom = 0,
+        })
     end
     local left, right = listFrame:GetLeft(), listFrame:GetRight()
     local top, bottom = listFrame:GetTop(), listFrame:GetBottom()
@@ -4861,11 +6256,23 @@ local function EnsureMainFrameOnScreen()
     end
 end
 
+function WhoAdd.DismissMainFrame()
+    if not listFrame or not listFrame:IsShown() or listFrame._isDismissing then return end
+    listFrame._isDismissing = true
+    UI.Dismiss(listFrame, {
+        duration = 0.20,
+        scaleTo = 0.975,
+        onComplete = function()
+            listFrame._isDismissing = false
+        end,
+    })
+end
+
 local function ToggleMainFrame()
-    if listFrame:IsShown() then
-        listFrame:Hide()
+    if listFrame:IsShown() and not listFrame._isDismissing then
+        WhoAdd.DismissMainFrame()
     else
-        EnsureMainFrameOnScreen()
+        WhoAdd.EnsureMainFrameOnScreen()
         SelectTab(selectedTab or 1)
     end
 end
