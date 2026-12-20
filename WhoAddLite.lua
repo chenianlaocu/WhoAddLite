@@ -72,6 +72,36 @@ local PULL_TYPE_LABELS = {
     environment = "环境伤害",
 }
 local ROCKET_BOOTS_BUFF_ID = 54681
+-- Wrath of the Lich King 80-level spell IDs named Food / Drink.
+-- These are the temporary "currently eating/drinking" auras; persistent
+-- bonuses such as Well Fed are intentionally excluded.
+local EATING_AURA_IDS = {
+    [433] = true, [434] = true, [435] = true, [1127] = true, [1129] = true,
+    [1131] = true, [2639] = true, [5004] = true, [5005] = true, [5006] = true,
+    [5007] = true, [6410] = true, [7737] = true, [10256] = true, [10257] = true,
+    [18229] = true, [18230] = true, [18231] = true, [18232] = true, [18233] = true,
+    [18234] = true, [22731] = true, [24005] = true, [24707] = true, [24800] = true,
+    [24869] = true, [25660] = true, [25695] = true, [25700] = true, [25702] = true,
+    [25886] = true, [25888] = true, [26260] = true, [26401] = true, [26472] = true,
+    [26474] = true, [27094] = true, [28616] = true, [29008] = true, [29073] = true,
+    [32112] = true, [33253] = true, [33255] = true, [33258] = true, [33260] = true,
+    [33262] = true, [33264] = true, [33266] = true, [33269] = true, [33725] = true,
+    [33773] = true, [35270] = true, [35271] = true, [40543] = true, [40745] = true,
+    [40768] = true, [41030] = true, [42311] = true, [43180] = true, [43763] = true,
+    [45548] = true, [45618] = true, [46683] = true, [46812] = true, [46898] = true,
+    [48720] = true, [53283] = true, [57649] = true, [58886] = true, [61874] = true,
+    [64056] = true, [64345] = true, [64355] = true, [65418] = true, [65419] = true,
+    [65420] = true, [65421] = true, [65422] = true, [66478] = true, [71068] = true,
+    [71071] = true, [71073] = true, [71074] = true,
+}
+local DRINKING_AURA_IDS = {
+    [430] = true, [432] = true, [1133] = true, [1135] = true, [1137] = true,
+    [10250] = true, [22734] = true, [24355] = true, [25696] = true, [26261] = true,
+    [26402] = true, [26473] = true, [26475] = true, [27089] = true, [29007] = true,
+    [30024] = true, [34291] = true, [43154] = true, [43155] = true, [43182] = true,
+    [43183] = true, [43706] = true, [46755] = true, [52911] = true, [57073] = true,
+    [61830] = true, [64356] = true, [66041] = true, [72623] = true,
+}
 
 local SOURCE_LABELS = {
     SCAN       = "目标扫描",
@@ -1193,20 +1223,13 @@ local function ReadSnapshotAuras(unit)
     local recipe = { eating = false, drinking = false, rocketBoots = false }
     for _, id in ipairs(ids) do
         if id == ROCKET_BOOTS_BUFF_ID then recipe.rocketBoots = true end
+        if EATING_AURA_IDS[id] then recipe.eating = true end
+        if DRINKING_AURA_IDS[id] then recipe.drinking = true end
     end
     for _, name in ipairs(names) do
         local lower = string.lower(name)
         if lower:find("rocket boots", 1, true) or name:find("火箭靴", 1, true) then
             recipe.rocketBoots = true
-        end
-        if lower:find("drink", 1, true) or name:find("饮水", 1, true)
-            or name:find("喝水", 1, true) or name:find("飲水", 1, true) then
-            recipe.drinking = true
-        end
-        if lower:find("eating", 1, true) or lower:find("food", 1, true)
-            or name:find("进食", 1, true) or name:find("正在吃", 1, true)
-            or name:find("食物", 1, true) then
-            recipe.eating = true
         end
     end
     local buffs = {}
@@ -3842,6 +3865,7 @@ local recordTypeFilter = ""
 local recordBossFilter = ""
 local recordSearch = ""
 local recordSearchBox
+local recordBossOnlyCheck
 local recordFilterButtons = {}
 local UpdateRecordFilterButtons
 
@@ -3882,6 +3906,9 @@ end
 
 local function ResetRecordFilters()
     recordBossOnly = false
+    if recordBossOnlyCheck and recordBossOnlyCheck.SetChecked then
+        recordBossOnlyCheck:SetChecked(false)
+    end
     recordPullerFilter = ""
     recordTypeFilter = ""
     recordBossFilter = ""
@@ -3990,14 +4017,14 @@ do
         recordSearchBox:ClearFocus()
     end)
 
-    local bossOnlyCheck = UI.Checkbox(listCard, "仅首领", 92, function(_, checked)
+    recordBossOnlyCheck = UI.Checkbox(listCard, "仅首领", 92, function(_, checked)
         recordBossOnly = checked and true or false
         currentRecordPage = 1
         selectedRecord = nil
         if RefreshRecordList then RefreshRecordList() end
     end)
-    bossOnlyCheck:SetPoint("TOPLEFT", 12, -76)
-    bossOnlyCheck:SetChecked(recordBossOnly)
+    recordBossOnlyCheck:SetPoint("TOPLEFT", 12, -76)
+    recordBossOnlyCheck:SetChecked(recordBossOnly)
 
     local resetFiltersBtn = UI.Button(listCard, "重置筛选", 78, 24, "secondary")
     resetFiltersBtn:SetPoint("TOPRIGHT", -10, -76)
