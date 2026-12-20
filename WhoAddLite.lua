@@ -6,7 +6,7 @@ local WA = select(2, ...)
 WA.addonName = ...
 
 local WhoAdd = CreateFrame("Frame")
-local WhoAddVersion = "4.9.9.8-distribution"
+local WhoAddVersion = "4.9.9.9-distribution"
 WhoAdd.loadStage = "初始化"
 _G.WhoAddLiteVersion = WhoAddVersion
 

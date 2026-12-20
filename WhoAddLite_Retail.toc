@@ -2,7 +2,7 @@
 ## Title: WhoAdd Lite - 首拉通报与快照
 ## Notes: 首拉通报、全团快照与开怪记录
 ## Author: 陳年老醋-时光VI<肯瑞托>公会
-## Version: 4.9.9.8-distribution
+## Version: 4.9.9.9-distribution
 ## IconTexture: Interface\AddOns\WhoAddLite\Media\WhoAddIcon
 ## SavedVariables: WhoAddDB
 ## AllowLoadGameType: standard, camelot
