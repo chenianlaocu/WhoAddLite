@@ -6,8 +6,7 @@ local WA = select(2, ...)
 WA.addonName = ...
 
 local WhoAdd = CreateFrame("Frame")
-local WhoAddVersion = "4.9.9.9-distribution"
-WhoAdd.loadStage = "初始化"
+local WhoAddVersion = "5.0-distribution"
 _G.WhoAddLiteVersion = WhoAddVersion
 
 pcall(WhoAdd.RegisterEvent, WhoAdd, "ADDON_LOADED")
@@ -44,11 +43,7 @@ pcall(WhoAdd.RegisterEvent, WhoAdd, "RAID_INFO_UPDATE")
 local OBJ_AFFILIATION_MINE = COMBATLOG_OBJECT_AFFILIATION_MINE or 0x00000001
 local OBJ_AFFILIATION_PARTY = COMBATLOG_OBJECT_AFFILIATION_PARTY or 0x00000002
 local OBJ_AFFILIATION_RAID = COMBATLOG_OBJECT_AFFILIATION_RAID or 0x00000004
-local OBJ_TYPE_PLAYER = COMBATLOG_OBJECT_TYPE_PLAYER or 0x00000400
 local OBJ_TYPE_NPC = COMBATLOG_OBJECT_TYPE_NPC or 0x00000800
-local OBJ_TYPE_PET = COMBATLOG_OBJECT_TYPE_PET or 0x00001000
-local OBJ_TYPE_GUARDIAN = COMBATLOG_OBJECT_TYPE_GUARDIAN or 0x00002000
-local OBJ_TYPE_VEHICLE = COMBATLOG_OBJECT_TYPE_VEHICLE or 0x00004000
 local OBJ_REACTION_HOSTILE = COMBATLOG_OBJECT_REACTION_HOSTILE or 0x00000040
 local AFFILIATION_GROUP_MASK = OBJ_AFFILIATION_MINE + OBJ_AFFILIATION_PARTY + OBJ_AFFILIATION_RAID
 
@@ -67,6 +62,16 @@ local TYPE_LABELS = {
     dialogue = "对话开怪",
     trash    = "普通怪物",
 }
+
+local PULL_TYPE_LABELS = {
+    walk = "走近引怪",
+    melee = "近战",
+    spell = "技能",
+    pet = "宠物",
+    vehicle = "载具",
+    environment = "环境伤害",
+}
+local ROCKET_BOOTS_BUFF_ID = 54681
 
 local SOURCE_LABELS = {
     SCAN       = "目标扫描",
@@ -406,9 +411,11 @@ local settings = {
     soundKit = DEFAULT_SOUND_KIT,
     popupEnabled = true,
     popupScale = 1,
+    uiScale = 1,
     includeDistance = true,
     theme = "classic",
     selectedTab = 1,
+    ignoredPlayers = {},
 }
 
 local pullLog = {}
@@ -426,8 +433,6 @@ local groupNameSet = {}
 local lastUnitByGUID = {}
 local lastTargets = {}
 local recentCastByDest = {}
-local specialCandidates = {}
-local lastSpecialTargetByUnit = {}
 local npcInteractions = {}
 local lastFriendlyNpcTargetByUnit = {}
 local reportedEncounterBosses = {}
@@ -612,6 +617,8 @@ local function StartHistoryMaintenance()
     end)
 end
 
+local UI
+
 local function LoadSettings()
     if type(WhoAddDB) ~= "table" then WhoAddDB = {} end
     local oldSchema = tonumber(WhoAddDB.schema) or 0
@@ -652,12 +659,12 @@ local function LoadSettings()
     settings.soundKit = tonumber(WhoAddDB.soundKit) or DEFAULT_SOUND_KIT
     settings.popupEnabled = oldSchema < 3 and true or WhoAddDB.popupEnabled ~= false
     settings.popupScale = math.max(0.7, math.min(1.5, tonumber(WhoAddDB.popupScale) or 1))
+    local uiScale = tonumber(WhoAddDB.uiScale) or 1
+    settings.uiScale = math.max(0.85, math.min(1.15, uiScale))
     settings.includeDistance = WhoAddDB.includeDistance ~= false
     settings.theme = type(WhoAddDB.theme) == "string" and WhoAddDB.theme or "classic"
-    if WhoAdd.UI and not WhoAdd.UI.themes[settings.theme] then settings.theme = "classic" end
-    if WhoAdd.UI and WhoAdd.UI.ApplyTheme then
-        WhoAdd.UI.ApplyTheme(settings.theme, true, false)
-    end
+    if not UI.themes[settings.theme] then settings.theme = "classic" end
+    UI.ApplyTheme(settings.theme, true, false)
     local minimapDB = type(WhoAddDB.minimap) == "table" and WhoAddDB.minimap or {}
     minimapDB.minimapPos = tonumber(minimapDB.minimapPos)
         or tonumber(WhoAddDB.minimapAngle) or 225
@@ -668,6 +675,15 @@ local function LoadSettings()
     minimapDB.hide = false
     WhoAddDB.minimap = minimapDB
     WhoAddDB.minimapAngle = nil
+    settings.ignoredPlayers = {}
+    if type(WhoAddDB.ignoredPlayers) == "table" then
+        for key, value in pairs(WhoAddDB.ignoredPlayers) do
+            if type(key) == "string" and key ~= "" and value then
+                local display = type(value) == "string" and value or key
+                settings.ignoredPlayers[string.lower(key)] = display
+            end
+        end
+    end
     settings.selectedTab = math.max(1, math.min(3, tonumber(WhoAddDB.selectedTab) or 1))
     selectedTab = settings.selectedTab
     debugEnabled = WhoAddDB.debug == true
@@ -696,9 +712,14 @@ local function SaveSettings(silent)
     WhoAddDB.soundFile = nil
     WhoAddDB.popupEnabled = settings.popupEnabled and true or false
     WhoAddDB.popupScale = math.max(0.7, math.min(1.5, tonumber(settings.popupScale) or 1))
+    WhoAddDB.uiScale = math.max(0.85, math.min(1.15, tonumber(settings.uiScale) or 1))
     WhoAddDB.includeDistance = settings.includeDistance and true or false
-    WhoAddDB.theme = WhoAdd.UI and WhoAdd.UI.themes[settings.theme] and settings.theme or "classic"
+    WhoAddDB.theme = UI.themes[settings.theme] and settings.theme or "classic"
     WhoAddDB.selectedTab = selectedTab
+    WhoAddDB.ignoredPlayers = {}
+    for key, value in pairs(settings.ignoredPlayers or {}) do
+        WhoAddDB.ignoredPlayers[key] = value
+    end
     WhoAddDB.debug = debugEnabled and true or false
 
     PersistToDisk()
@@ -709,6 +730,8 @@ end
 
 local function InitDatabase()
     LoadSettings()
+    if listFrame then listFrame:SetScale(tonumber(settings.uiScale) or 1) end
+    if WhoAdd.SyncPopupPosition then WhoAdd.SyncPopupPosition() end
     LoadHistory()
     StartHistoryMaintenance()
     if SyncSettingsUI then SyncSettingsUI() end
@@ -1143,6 +1166,59 @@ local function ClassColor(classFile)
         math.floor((color.b or 1) * 255))
 end
 
+local function ReadSnapshotAuras(unit)
+    local ids, names = {}, {}
+    local function Collect(name, spellID)
+        spellID = tonumber(spellID)
+        if spellID then ids[#ids + 1] = spellID end
+        if type(name) == "string" and name ~= "" then names[#names + 1] = name end
+    end
+    if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+        for index = 1, 60 do
+            local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, unit, index, "HELPFUL")
+            if not ok or type(aura) ~= "table" then break end
+            Collect(aura.name, aura.spellId or aura.spellID)
+        end
+    elseif UnitAura then
+        for index = 1, 60 do
+            local ok, result = pcall(function()
+                return { UnitAura(unit, index, "HELPFUL") }
+            end)
+            if not ok or type(result) ~= "table" or not result[1] then break end
+            local spellID = tonumber(result[10]) or tonumber(result[11])
+            Collect(result[1], spellID)
+        end
+    end
+    local rocketBootsName = GetSpellInfo and GetSpellInfo(ROCKET_BOOTS_BUFF_ID) or nil
+    local recipe = { eating = false, drinking = false, rocketBoots = false }
+    for _, id in ipairs(ids) do
+        if id == ROCKET_BOOTS_BUFF_ID then recipe.rocketBoots = true end
+    end
+    for _, name in ipairs(names) do
+        local lower = string.lower(name)
+        if lower:find("rocket boots", 1, true) or name:find("火箭靴", 1, true) then
+            recipe.rocketBoots = true
+        end
+        if lower:find("drink", 1, true) or name:find("饮水", 1, true)
+            or name:find("喝水", 1, true) or name:find("飲水", 1, true) then
+            recipe.drinking = true
+        end
+        if lower:find("eating", 1, true) or lower:find("food", 1, true)
+            or name:find("进食", 1, true) or name:find("正在吃", 1, true)
+            or name:find("食物", 1, true) then
+            recipe.eating = true
+        end
+    end
+    local buffs = {}
+    if recipe.rocketBoots then
+        buffs[#buffs + 1] = {
+            id = ROCKET_BOOTS_BUFF_ID,
+            name = rocketBootsName or "火箭靴",
+        }
+    end
+    return recipe, buffs
+end
+
 local function SnapshotPlayer(unit, mobUnit)
     local name = UnitName(unit)
     local guid = UnitGUID(unit)
@@ -1170,6 +1246,7 @@ local function SnapshotPlayer(unit, mobUnit)
     end
 
     local cast = ReadCast(unit)
+    local states, buffs = ReadSnapshotAuras(unit)
     local x, y, z, mapId = UnitPosition(unit)
     local distance = mobUnit and DistanceBetweenUnits(unit, mobUnit) or nil
 
@@ -1189,6 +1266,8 @@ local function SnapshotPlayer(unit, mobUnit)
         targetGUID = targetGUID,
         targetType = targetType,
         cast = cast,
+        states = states,
+        buffs = buffs,
         position = x and y and {
             x = x,
             y = y,
@@ -1235,6 +1314,13 @@ local function CaptureSnapshot(mobGUID, mobName, mobUnit)
             snapshot.players[#snapshot.players + 1] = player
         end
     end
+    snapshot.clues = { eating = {}, drinking = {}, rocketBoots = {} }
+    for _, player in ipairs(snapshot.players) do
+        local states = player.states or {}
+        if states.eating then snapshot.clues.eating[#snapshot.clues.eating + 1] = player.name end
+        if states.drinking then snapshot.clues.drinking[#snapshot.clues.drinking + 1] = player.name end
+        if states.rocketBoots then snapshot.clues.rocketBoots[#snapshot.clues.rocketBoots + 1] = player.name end
+    end
 
     return snapshot
 end
@@ -1244,7 +1330,7 @@ end
 -- 参考 qwen-image-studio 的平静蓝色、卡片布局与清晰层级。
 -- ============================================================
 
-local UI = {}
+UI = {}
 UI.themeOrder = { "classic", "mist", "dusk", "forest", "sand", "crimson", "violet", "ice" }
 UI.themes = {
     classic = {
@@ -1592,14 +1678,6 @@ function WhoAdd.SetTheme(themeKey)
     SaveSettings()
     return settings.theme
 end
-UI.backdrop = {
-    bgFile = "Interface\\Buttons\\WHITE8X8",
-    edgeFile = "Interface\\Buttons\\WHITE8X8",
-    tile = false,
-    edgeSize = 1,
-    insets = { left = 1, right = 1, top = 1, bottom = 1 },
-}
-
 UI.ROUNDED_TEXTURE = "Interface\\AddOns\\WhoAddLite\\Media\\RoundedRect"
 UI.ROUNDED_BORDER_TEXTURE = "Interface\\AddOns\\WhoAddLite\\Media\\RoundedRectBorder"
 UI.ROUNDED_CORNER_RATIO = 0.25
@@ -1759,15 +1837,6 @@ UI.motion = {
 function UI.EaseOut(progress)
     progress = math.max(0, math.min(1, tonumber(progress) or 0))
     return 1 - (1 - progress) ^ 5
-end
-
-function UI.EaseInOut(progress)
-    progress = math.max(0, math.min(1, tonumber(progress) or 0))
-    if progress < 0.5 then
-        return 4 * progress * progress * progress
-    end
-    local inverse = 1 - progress
-    return 1 - 4 * inverse * inverse * inverse
 end
 
 function UI.SpringStep(current, target, velocity, elapsed, response, damping)
@@ -2653,8 +2722,53 @@ popup:SetPoint("TOP", UIParent, "TOP", 0, -150)
 popup:SetFrameStrata("FULLSCREEN_DIALOG")
 popup:SetToplevel(true)
 popup:EnableMouse(true)
+popup:SetMovable(true)
+popup:RegisterForDrag("LeftButton")
 UI.ApplyCard(popup, UI.colors.panel, UI.colors.border, 8)
 popup:Hide()
+
+local function SavePopupPosition()
+    if type(WhoAddDB) ~= "table" then return end
+    local point, _, relativePoint, x, y = popup:GetPoint(1)
+    WhoAddDB.popupPosition = {
+        point = point or "TOP",
+        relativePoint = relativePoint or point or "TOP",
+        x = tonumber(x) or 0,
+        y = tonumber(y) or -150,
+    }
+    PersistToDisk()
+end
+
+WhoAdd.SyncPopupPosition = function()
+    popup:StopMovingOrSizing()
+    popup:ClearAllPoints()
+    local saved = type(WhoAddDB) == "table" and type(WhoAddDB.popupPosition) == "table"
+        and WhoAddDB.popupPosition or nil
+    if saved and tonumber(saved.x) and tonumber(saved.y) then
+        local point = saved.point or "TOP"
+        local relativePoint = saved.relativePoint or point
+        popup:SetPoint(point, UIParent, relativePoint, tonumber(saved.x) or 0, tonumber(saved.y) or -150)
+    else
+        popup:SetPoint("TOP", UIParent, "TOP", 0, -150)
+    end
+end
+
+popup:SetScript("OnDragStart", function(self)
+    self._dragging = true
+    self.hideToken = self.hideToken + 1
+    self:StartMoving()
+end)
+popup:SetScript("OnDragStop", function(self)
+    self:StopMovingOrSizing()
+    self._dragging = false
+    self._suppressClick = true
+    SavePopupPosition()
+    if C_Timer and C_Timer.After then
+        C_Timer.After(0.18, function() self._suppressClick = false end)
+    else
+        self._suppressClick = false
+    end
+end)
 
 local popupIcon = popup:CreateTexture(nil, "ARTWORK")
 popupIcon:SetTexture("Interface\\AddOns\\WhoAddLite\\Media\\WhoAddIcon")
@@ -2686,9 +2800,10 @@ popupNpc:Hide()
 
 local popupFooter = popup:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 popupFooter:SetPoint("BOTTOMLEFT", 18, 11)
-popupFooter:SetText(UI.hex.dim .. "点击此卡片查看对应开怪快照|r")
+popupFooter:SetText(UI.hex.dim .. "拖动可移动 · 点击查看对应开怪快照|r")
 
 popup:SetScript("OnMouseUp", function()
+    if popup._dragging or popup._suppressClick then return end
     popup.hideToken = popup.hideToken + 1
     UI.Dismiss(popup, {
         baseScale = tonumber(settings.popupScale) or 1,
@@ -2718,8 +2833,9 @@ local function ShowPullPopup(record, force)
         UI.hex.text, record.mobDisplayName or record.mobName or "未知", distance))
 
     local target = record.bossName and ("首领: " .. record.bossName) or ("类型: " .. popupType)
-    popupSub:SetText(string.format("%s%s · %s|r", UI.hex.dim,
-        target, record.sourceLabel or record.source or "未知来源"))
+    popupSub:SetText(string.format("%s%s · 开怪类型：%s · %s|r", UI.hex.dim,
+        target, record.pullTypeLabel or PULL_TYPE_LABELS.walk,
+        record.sourceLabel or record.source or "未知来源"))
 
     if record.npcClickerText and record.npcClickerText ~= "" then
         popupNpc:SetText(UI.hex.accent .. "对话开怪者|r\n" ..
@@ -2785,6 +2901,8 @@ local function RenderTemplate(record, templateOverride)
         boss = record.bossName or record.mobDisplayName or record.mobName or "未知",
         raid = record.raid or "",
         type = record.action or "触发了",
+        kind = record.pullTypeLabel or "",
+        pulltype = record.pullTypeLabel or "",
         time = record.timeText or "",
         distance = distance,
         source = record.sourceLabel or record.source or "",
@@ -2799,6 +2917,10 @@ local function RenderTemplate(record, templateOverride)
         return values[key] or ""
     end)
     message = message:gsub("[ \t]+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+    local pullTypeLabel = record.pullTypeLabel
+    if pullTypeLabel and pullTypeLabel ~= "" and not message:find(pullTypeLabel, 1, true) then
+        message = message .. "（" .. pullTypeLabel .. "）"
+    end
     return TrimMessage(message)
 end
 
@@ -2841,6 +2963,10 @@ end
 
 local function NotifyAllowed(record)
     if record.userTest then return true end
+    local puller = string.lower(tostring(record.puller or ""))
+    if puller ~= "" and settings.ignoredPlayers and settings.ignoredPlayers[puller] then
+        return false
+    end
     if settings.reportMode == "all" then return true end
     if settings.reportMode == "boss" then return record.bossRelated == true end
     return false
@@ -2858,6 +2984,40 @@ local function CanAddBePullEvidence(npcId, boss)
     return true
 end
 
+local function ClassifyPullType(info)
+    if info and PULL_TYPE_LABELS[info.pullType] then return info.pullType end
+    info = info or {}
+    local source = tostring(info.source or ""):upper()
+    local evidence = tostring(info.evidence or ""):upper()
+    local action = tostring(info.action or "")
+    local function contains(text, needle) return text:find(needle, 1, true) ~= nil end
+    if contains(action, "走近") or contains(action, "靠近") or contains(action, "走进")
+        or contains(action, "walk") then
+        return "walk"
+    end
+    if contains(action, "环境") or contains(action, "坠落") or contains(action, "溺水")
+        or contains(action, "熔岩") or evidence:find("ENVIRONMENT", 1, true)
+        or evidence:find("FALLING", 1, true) or evidence:find("DROWN", 1, true) then
+        return "environment"
+    end
+    if contains(action, "载具") or evidence:find("VEHICLE", 1, true) then return "vehicle" end
+    if contains(action, "宠物") or evidence:find("PET", 1, true)
+        or evidence:find("GUARDIAN", 1, true) then
+        return "pet"
+    end
+    if source == "LOG_CAST" or contains(action, "施放") or contains(action, "用 ")
+        or evidence:find("SPELL", 1, true) or evidence:find("RANGE", 1, true)
+        or evidence:find("CAST", 1, true) then
+        return "spell"
+    end
+    if contains(action, "近战") or contains(action, "攻击")
+        or evidence:find("SWING", 1, true) or evidence:find("MELEE", 1, true)
+        or source == "LOG_FWD" then
+        return "melee"
+    end
+    return "walk"
+end
+
 local function BuildRecord(info, snapshot)
     local now = GetTime()
     local mobName = info.mobName or "未知NPC"
@@ -2872,6 +3032,7 @@ local function BuildRecord(info, snapshot)
         typeLabel = "首领开怪"
     end
     local encounter = activeEncounter and CopyTable(activeEncounter) or nil
+    local pullType = ClassifyPullType(info)
 
     local record = {
         id = nextPullID,
@@ -2884,6 +3045,8 @@ local function BuildRecord(info, snapshot)
         mobName = mobName,
         mobDisplayName = displayName,
         triggerMobName = isBossEvidence and mobName ~= displayName and mobName or nil,
+        pullType = pullType,
+        pullTypeLabel = PULL_TYPE_LABELS[pullType] or PULL_TYPE_LABELS.walk,
         mobGUID = info.guid,
         npcID = npcId,
         role = role,
@@ -2904,15 +3067,17 @@ local function BuildRecord(info, snapshot)
         userTest = info.userTest == true,
     }
 
-    local pullerDistance
+    local pullerDistance, pullerClass
     for _, player in ipairs(snapshot.players or {}) do
         if (record.pullerGUID and player.guid == record.pullerGUID)
             or (not record.pullerGUID and player.name == record.puller) then
             pullerDistance = player.distance
+            pullerClass = player.classFile
             break
         end
     end
     record.distance = pullerDistance or snapshot.localDistance
+    record.pullerClass = pullerClass
 
     nextPullID = nextPullID + 1
     return record
@@ -3113,128 +3278,6 @@ end
 -- 开怪检测
 -- ============================================================
 
-local function QueueSpecialTarget(targetGUID, targetName, targetUnit, pullerName, pullerGUID, source)
-    if not targetGUID or reportedMobs[targetGUID] or deadMobs[targetGUID] then return end
-    local npcId = NpcIDFromGUID(targetGUID)
-    local opening = npcId and OPENING_BY_ID[npcId]
-    if not opening then return end
-    DebugPrint("记录开怪NPC候选: " .. tostring(targetName) .. " / " .. tostring(pullerName))
-
-    local now = GetTime()
-    local list = specialCandidates[targetGUID]
-    if not list then
-        list = {}
-        specialCandidates[targetGUID] = list
-    end
-
-    local key = pullerGUID or pullerName or "unknown"
-    local candidate
-    for i = 1, #list do
-        if list[i].pullerKey == key then
-            candidate = list[i]
-            break
-        end
-    end
-
-    local cast = recentCastByDest[targetGUID]
-    if candidate then
-        candidate.seenAt = now
-        candidate.unit = targetUnit
-        if cast and now - cast.at <= ACTION_LOOKUP_WINDOW then
-            candidate.spell = cast.spell
-        end
-    else
-        local ok, snapshot = pcall(CaptureSnapshot, targetGUID, targetName, targetUnit)
-        list[#list + 1] = {
-            guid = targetGUID,
-            name = targetName,
-            unit = targetUnit,
-            pullerKey = key,
-            puller = pullerName or "未知",
-            pullerGUID = pullerGUID,
-            firstAt = now,
-            seenAt = now,
-            source = source or "SPECIAL",
-            boss = opening.boss,
-            role = opening.role,
-            spell = cast and now - cast.at <= ACTION_LOOKUP_WINDOW and cast.spell or nil,
-            snapshot = ok and snapshot or nil,
-        }
-    end
-end
-
-local function PruneSpecialCandidates()
-    local now = GetTime()
-    for guid, list in pairs(specialCandidates) do
-        for i = #list, 1, -1 do
-            if now - list[i].firstAt > SPECIAL_TARGET_WINDOW then
-                table.remove(list, i)
-            end
-        end
-        if #list == 0 then specialCandidates[guid] = nil end
-    end
-end
-
-local function FinalizeSpecialCandidates(encounterName)
-    PruneSpecialCandidates()
-    local now = GetTime()
-    local best
-
-    for _, list in pairs(specialCandidates) do
-        for _, candidate in ipairs(list) do
-            local matches = true
-            if encounterName and candidate.role ~= "dialogue"
-                and candidate.boss and candidate.boss.name ~= encounterName then
-                matches = false
-            end
-            if matches and now - candidate.firstAt <= SPECIAL_TARGET_WINDOW
-                and not reportedMobs[candidate.guid]
-                and (not best or candidate.seenAt > best.seenAt) then
-                best = candidate
-            end
-        end
-    end
-
-    if not best then return nil end
-    DebugPrint("确认开怪NPC候选: " .. tostring(best.name) .. " / " .. tostring(best.puller))
-    local encounterBoss = encounterName and BOSS_BY_NAME[encounterName] or nil
-    local boss = encounterBoss or best.boss
-    local action
-    if best.role == "dialogue" then
-        action = "触发了对话开怪"
-    elseif best.spell then
-        action = "用 " .. best.spell .. " 触发了"
-    else
-        action = "选中了开怪NPC"
-    end
-
-    local record = ReportPull({
-        guid = best.guid,
-        mobName = best.name,
-        unit = best.unit,
-        boss = boss,
-        role = best.role,
-        puller = best.puller,
-        pullerGUID = best.pullerGUID,
-        source = "SPECIAL",
-        action = action,
-        evidence = best.source,
-        snapshot = best.snapshot,
-    })
-
-    if record then
-        specialCandidates[best.guid] = nil
-        recentCastByDest[best.guid] = nil
-    end
-    return record
-end
-
-local function ScheduleSpecialFinalize(delay, encounterName)
-    After(delay or 0.15, function()
-        FinalizeSpecialCandidates(encounterName)
-    end)
-end
-
 local function CheckSpecialTargetForUnit(unit)
     TrackNpcInteraction(unit)
 end
@@ -3374,7 +3417,6 @@ local function ScanForPulls()
             if now - at > 900 then deadMobs[guid] = nil end
         end
         CleanupNpcInteractions(now)
-        PruneSpecialCandidates()
     end
 end
 
@@ -3396,13 +3438,6 @@ local function StartScan()
     end
 end
 
-local function StopScan()
-    if scanTicker then
-        scanTicker:Cancel()
-        scanTicker = nil
-    end
-end
-
 local function UpdateScanState()
     StartScan()
 end
@@ -3413,8 +3448,6 @@ local function ResetCombatState(reason)
     dynamicAddBoss = {}
     lastTargets = {}
     recentCastByDest = {}
-    specialCandidates = {}
-    lastSpecialTargetByUnit = {}
     npcInteractions = {}
     lastFriendlyNpcTargetByUnit = {}
     reportedEncounterBosses = {}
@@ -3720,6 +3753,9 @@ listFrame:SetScript("OnDragStop", function(self)
     self:StopMovingOrSizing()
     SaveWindowGeometry()
 end)
+if UISpecialFrames then
+    tinsert(UISpecialFrames, "WhoAddLiteListFrame")
+end
 listFrame:SetScript("OnSizeChanged", function()
     ApplyWindowResizeLimits()
 end)
@@ -3757,14 +3793,10 @@ local tabButtons = {}
 local tabUnderlines = {}
 local pages = {}
 local tabDefs = {
-    { key = "records", text = "引怪记录" },
-    { key = "settings", text = "设置" },
-    { key = "bosses", text = "Boss 资料" },
+    { text = "引怪记录" },
+    { text = "设置" },
+    { text = "Boss 资料" },
 }
-WhoAdd.GetTabKey = function(index)
-    local def = tabDefs[index]
-    return def and def.key
-end
 local previousVisibleButton
 for index, tabDef in ipairs(tabDefs) do
     local button = UI.Button(listFrame, tabDef.text, 126, 32, "secondary")
@@ -3805,33 +3837,64 @@ local recordsHint = UI.Label(recordsPage, "记录保留最近 3 天，点击任�
 recordsHint:SetPoint("TOPLEFT", 2, -4)
 
 local recordBossOnly = false
+local recordPullerFilter = ""
+local recordTypeFilter = ""
+local recordBossFilter = ""
 local recordSearch = ""
 local recordSearchBox
+local recordFilterButtons = {}
+local UpdateRecordFilterButtons
 
 local function GetFilteredRecords()
     local filtered = {}
     local keyword = recordSearch:gsub("^%s+", ""):gsub("%s+$", ""):lower()
     for _, record in ipairs(pullLog) do
         local include = true
-        if recordBossOnly and not record.bossRelated then
-            include = false
+        if recordBossOnly and not record.bossRelated then include = false end
+        if include and recordPullerFilter ~= "" and record.puller ~= recordPullerFilter then include = false end
+        if include and recordTypeFilter ~= ""
+            and (record.pullTypeLabel or PULL_TYPE_LABELS.walk) ~= recordTypeFilter then include = false end
+        if include and recordBossFilter ~= "" then
+            local bossName = record.bossName or ""
+            if recordBossFilter == "__none" then
+                include = bossName == ""
+            else
+                include = bossName == recordBossFilter
+            end
         end
         if include and keyword ~= "" then
+            local snap = record.snapshot or {}
+            local clues = snap.clues or {}
             local haystack = table.concat({
-                record.puller or "",
-                record.mobDisplayName or record.mobName or "",
-                record.triggerMobName or "",
-                record.bossName or "",
-                record.npcClickerText or "",
-                record.npcClickerChat or "",
+                record.puller or "", record.mobDisplayName or record.mobName or "",
+                record.triggerMobName or "", record.bossName or "",
+                record.pullTypeLabel or PULL_TYPE_LABELS.walk or "",
+                record.npcClickerText or "", record.npcClickerChat or "",
+                table.concat(clues.drinking or {}, " "), table.concat(clues.eating or {}, " "),
+                table.concat(clues.rocketBoots or {}, " "),
             }, " "):lower()
             include = haystack:find(keyword, 1, true) ~= nil
         end
-        if include then
-            filtered[#filtered + 1] = record
-        end
+        if include then filtered[#filtered + 1] = record end
     end
     return filtered
+end
+
+local function ResetRecordFilters()
+    recordBossOnly = false
+    recordPullerFilter = ""
+    recordTypeFilter = ""
+    recordBossFilter = ""
+    if recordSearchBox then
+        recordSearchBox._suppress = true
+        recordSearchBox:SetText("")
+        recordSearchBox._suppress = false
+    end
+    recordSearch = ""
+    currentRecordPage = 1
+    selectedRecord = nil
+    if UpdateRecordFilterButtons then UpdateRecordFilterButtons() end
+    if RefreshRecordList then RefreshRecordList() end
 end
 
 local clearBtn = UI.Button(recordsPage, "清空记录", 82, 28, "danger")
@@ -3886,13 +3949,12 @@ listCard:SetWidth(330)
 
 do
     local title = UI.Label(listCard, "引怪记录", "GameFontNormalLarge", UI.colors.accent)
-    title:SetPoint("TOPLEFT", 14, -13)
-
+    title:SetPoint("TOPLEFT", 14, -10)
     local subtitle = UI.Label(listCard, "PULL TIMELINE", "GameFontNormalSmall", UI.colors.textDim)
-    subtitle:SetPoint("TOPLEFT", 14, -34)
+    subtitle:SetPoint("TOPLEFT", 14, -29)
 
-    recordSearchBox = UI.EditBox(listCard, "WhoAddLiteRecordSearchBox", 196, 28)
-    recordSearchBox:SetPoint("TOPLEFT", 12, -48)
+    recordSearchBox = UI.EditBox(listCard, "WhoAddLiteRecordSearchBox", 184, 27)
+    recordSearchBox:SetPoint("TOPLEFT", 12, -45)
     if recordSearchBox.SetMaxLetters then recordSearchBox:SetMaxLetters(80) end
     recordSearchBox:SetText(recordSearch)
     recordSearchBox:HookScript("OnTextChanged", function(self)
@@ -3906,35 +3968,225 @@ do
         self:SetText("")
         self:ClearFocus()
     end)
+    recordSearchBox:HookScript("OnEnterPressed", function(self)
+        currentRecordPage = 1
+        selectedRecord = nil
+        self:ClearFocus()
+        if RefreshRecordList then RefreshRecordList() end
+    end)
     recordSearchBox:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:ClearLines()
-        GameTooltip:AddLine("搜索名字", 1, 1, 1)
-        GameTooltip:AddLine("搜索开怪者、怪物、首领、对话人或触发目标的名字。", 1, 0.82, 0, true)
+        GameTooltip:AddLine("搜索记录", 1, 1, 1)
+        GameTooltip:AddLine("可搜索开怪者、怪物、首领、类型、对话人或快照线索。", 1, 0.82, 0, true)
         GameTooltip:Show()
     end)
     recordSearchBox:SetScript("OnLeave", GameTooltip_Hide)
 
-    local bossOnlyCheck = UI.Checkbox(listCard, "仅首领", 96, function(_, checked)
+    local clearSearchBtn = UI.Button(listCard, "清除", 56, 27, "ghost")
+    clearSearchBtn:SetPoint("LEFT", recordSearchBox, "RIGHT", 6, 0)
+    clearSearchBtn:SetScript("OnClick", function()
+        recordSearchBox:SetText("")
+        recordSearchBox:ClearFocus()
+    end)
+
+    local bossOnlyCheck = UI.Checkbox(listCard, "仅首领", 92, function(_, checked)
         recordBossOnly = checked and true or false
         currentRecordPage = 1
         selectedRecord = nil
         if RefreshRecordList then RefreshRecordList() end
     end)
-    bossOnlyCheck:SetPoint("TOPLEFT", 216, -48)
+    bossOnlyCheck:SetPoint("TOPLEFT", 12, -76)
     bossOnlyCheck:SetChecked(recordBossOnly)
-    bossOnlyCheck:HookScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:ClearLines()
-        GameTooltip:AddLine("仅首领", 1, 1, 1)
-        GameTooltip:AddLine("只显示记录了所属首领的开怪记录，隐藏普通小怪记录。", 1, 0.82, 0, true)
-        GameTooltip:Show()
+
+    local resetFiltersBtn = UI.Button(listCard, "重置筛选", 78, 24, "secondary")
+    resetFiltersBtn:SetPoint("TOPRIGHT", -10, -76)
+    resetFiltersBtn:SetScript("OnClick", ResetRecordFilters)
+
+    local filterMenu = CreateFrame("Frame", nil, listFrame)
+    filterMenu:SetFrameLevel(listFrame:GetFrameLevel() + 120)
+    filterMenu:SetFrameStrata("DIALOG")
+    filterMenu:EnableMouse(true)
+    UI.ApplyCard(filterMenu, UI.colors.panel, UI.colors.accent, 6)
+    filterMenu:Hide()
+    local filterMenuShade = CreateFrame("Button", nil, listFrame)
+    filterMenuShade:SetAllPoints()
+    filterMenuShade:SetFrameLevel(listFrame:GetFrameLevel() + 110)
+    filterMenuShade:EnableMouse(true)
+    filterMenuShade:Hide()
+    filterMenuShade:SetScript("OnMouseDown", function() filterMenuShade:Hide(); filterMenu:Hide() end)
+    filterMenu:HookScript("OnHide", function() filterMenuShade:Hide() end)
+
+    local filterMenuOptions, filterMenuRawOptions = {}, {}
+    local filterMenuKind, filterMenuTrigger, filterMenuOffset = nil, nil, 0
+    local filterMenuButtons = {}
+    local filterMenuPrev, filterMenuNext
+    local RefreshFilterMenu
+    local filterMenuSearch = UI.EditBox(filterMenu, "WhoAddFilterSearchBox", 98, 23)
+    filterMenuSearch:SetPoint("TOPLEFT", 4, -4)
+    if filterMenuSearch.SetMaxLetters then filterMenuSearch:SetMaxLetters(40) end
+    filterMenuSearch:SetAutoFocus(false)
+    for index = 1, 7 do
+        local option = UI.Button(filterMenu, "", 98, 24, "ghost")
+        option:SetScript("OnClick", function(self)
+            local item = filterMenuOptions[filterMenuOffset + index]
+            if not item then return end
+            if filterMenuKind == "puller" then recordPullerFilter = item.value
+            elseif filterMenuKind == "type" then recordTypeFilter = item.value
+            else recordBossFilter = item.value end
+            currentRecordPage = 1
+            selectedRecord = nil
+            filterMenu:Hide(); filterMenuShade:Hide()
+            UpdateRecordFilterButtons()
+            if RefreshRecordList then RefreshRecordList() end
+        end)
+        filterMenuButtons[index] = option
+    end
+    filterMenuPrev = UI.Button(filterMenu, "▲", 46, 22, "secondary")
+    filterMenuNext = UI.Button(filterMenu, "▼", 46, 22, "secondary")
+
+    RefreshFilterMenu = function()
+        local total = #filterMenuOptions
+        local visible = math.min(7, total - filterMenuOffset)
+        for index = 1, 7 do
+            local button = filterMenuButtons[index]
+            local item = index <= visible and filterMenuOptions[filterMenuOffset + index] or nil
+            if item then
+                button:SetText(item.label)
+                button:ClearAllPoints()
+                button:SetPoint("TOPLEFT", 3, -31 - (index - 1) * 26)
+                button:Show()
+            else
+                button:Hide()
+            end
+        end
+        local more = total > 7
+        local height = 8 + 27 + math.max(visible, 1) * 26 + (more and 26 or 0)
+        filterMenu:SetSize(106, height)
+        if more then
+            filterMenuPrev:ClearAllPoints(); filterMenuPrev:SetPoint("BOTTOMLEFT", 5, 4)
+            filterMenuNext:ClearAllPoints(); filterMenuNext:SetPoint("BOTTOMRIGHT", -5, 4)
+            filterMenuPrev:SetEnabled(filterMenuOffset > 0)
+            filterMenuNext:SetEnabled(filterMenuOffset + 7 < total)
+            filterMenuPrev:SetAlpha(filterMenuOffset > 0 and 1 or 0.4)
+            filterMenuNext:SetAlpha(filterMenuOffset + 7 < total and 1 or 0.4)
+            filterMenuPrev:Show(); filterMenuNext:Show()
+        else
+            filterMenuPrev:Hide(); filterMenuNext:Hide()
+        end
+    end
+    filterMenuPrev:SetScript("OnClick", function()
+        filterMenuOffset = math.max(0, filterMenuOffset - 7)
+        RefreshFilterMenu()
     end)
-    bossOnlyCheck:HookScript("OnLeave", GameTooltip_Hide)
+    filterMenuNext:SetScript("OnClick", function()
+        filterMenuOffset = filterMenuOffset + 7
+        RefreshFilterMenu()
+    end)
+
+    filterMenuSearch:HookScript("OnTextChanged", function(self)
+        if self._suppress then return end
+        local query = tostring(self:GetText() or ""):gsub("^%s+", ""):gsub("%s+$", ""):lower()
+        local filtered = {}
+        for _, item in ipairs(filterMenuRawOptions or {}) do
+            if query == "" or tostring(item.label):lower():find(query, 1, true) then
+                filtered[#filtered + 1] = item
+            end
+        end
+        filterMenuOptions = filtered
+        filterMenuOffset = 0
+        RefreshFilterMenu()
+    end)
+    filterMenuSearch:HookScript("OnEscapePressed", function(self)
+        self:SetText("")
+        self:ClearFocus()
+    end)
+    filterMenuSearch:HookScript("OnEnterPressed", function(self)
+        self:ClearFocus()
+    end)
+
+    local function BuildFilterOptions(kind)
+        local options = { { value = "", label = "全部" } }
+        local values, seen = {}, {}
+        if kind == "type" then
+            for _, label in pairs(PULL_TYPE_LABELS) do
+                if not seen[label] then seen[label] = true; values[#values + 1] = label end
+            end
+        elseif kind == "puller" then
+            for _, record in ipairs(pullLog) do
+                if record.puller and record.puller ~= "" and not seen[record.puller] then
+                    seen[record.puller] = true; values[#values + 1] = record.puller
+                end
+            end
+        else
+            for _, record in ipairs(pullLog) do
+                local bossName = record.bossName or ""
+                if bossName == "" then bossName = "__none" end
+                if not seen[bossName] then seen[bossName] = true; values[#values + 1] = bossName end
+            end
+        end
+        table.sort(values)
+        for _, value in ipairs(values) do
+            options[#options + 1] = {
+                value = value,
+                label = value == "__none" and "无首领" or value,
+            }
+        end
+        return options
+    end
+
+    local function OpenFilterMenu(kind, button)
+        if filterMenu:IsShown() and filterMenuKind == kind and filterMenuTrigger == button then
+            filterMenu:Hide(); filterMenuShade:Hide(); return
+        end
+        filterMenuKind, filterMenuTrigger, filterMenuOffset = kind, button, 0
+        filterMenuRawOptions = BuildFilterOptions(kind)
+        filterMenuOptions = filterMenuRawOptions
+        filterMenuSearch._suppress = true
+        filterMenuSearch:SetText("")
+        filterMenuSearch._suppress = false
+        filterMenu:ClearAllPoints()
+        filterMenu:SetPoint("TOPLEFT", button, "BOTTOMLEFT", 0, -4)
+        filterMenuShade:Show()
+        filterMenu:Show()
+        filterMenu:Raise()
+        RefreshFilterMenu()
+        if filterMenuSearch.SetFocus then filterMenuSearch:SetFocus() end
+    end
+
+    local filterDefs = {
+        { key = "puller", label = "开怪者", x = 12 },
+        { key = "type", label = "类型", x = 114 },
+        { key = "boss", label = "首领", x = 216 },
+    }
+    for _, def in ipairs(filterDefs) do
+        local button = UI.Button(listCard, "", 98, 24, "secondary")
+        button:SetPoint("TOPLEFT", def.x, -106)
+        button:SetScript("OnClick", function() OpenFilterMenu(def.key, button) end)
+        recordFilterButtons[def.key] = { button = button, label = def.label }
+    end
+
+    UpdateRecordFilterButtons = function()
+        local function text(prefix, value)
+            if value == "" then return prefix .. ": 全部" end
+            if value == "__none" then return prefix .. ": 无首领" end
+            return prefix .. ":" .. value
+        end
+        if recordFilterButtons.puller then
+            recordFilterButtons.puller.button:SetText(text("开怪者", recordPullerFilter))
+        end
+        if recordFilterButtons.type then
+            recordFilterButtons.type.button:SetText(text("类型", recordTypeFilter))
+        end
+        if recordFilterButtons.boss then
+            recordFilterButtons.boss.button:SetText(text("首领", recordBossFilter))
+        end
+    end
+    UpdateRecordFilterButtons()
 end
 
 local recordScroll = UI.CreateScroll(listCard, "WhoAddLiteRecordScroll")
-recordScroll:SetPoint("TOPLEFT", 10, -84)
+recordScroll:SetPoint("TOPLEFT", 10, -136)
 recordScroll:SetPoint("BOTTOMRIGHT", -16, -10)
 
 local recordContent = CreateFrame("Frame", nil, recordScroll)
@@ -3992,6 +4244,10 @@ local function FormatPlayerLine(player)
     else
         status = "在线"
     end
+    local states = player.states or {}
+    if states.drinking then status = status .. "·喝水" end
+    if states.eating then status = status .. "·进食" end
+    if states.rocketBoots then status = status .. "·火箭靴" end
 
     local target = player.targetName or "无"
     if player.targetType then
@@ -4025,6 +4281,8 @@ local function BuildRecordDetail(record)
     lines[#lines + 1] = string.format("%s引怪者|r  %s%s|r    %s类型|r  %s%s|r",
         UI.hex.accent, UI.hex.text, record.puller or "未知",
         UI.hex.accent, UI.hex.text, record.typeLabel or "未知")
+    lines[#lines + 1] = string.format("%s开怪类型|r  %s%s|r",
+        UI.hex.accent, UI.hex.text, record.pullTypeLabel or PULL_TYPE_LABELS.walk)
     if record.bossName then
         lines[#lines + 1] = string.format("%s首领|r  %s%s|r    %s副本|r  %s%s|r",
             UI.hex.accent, UI.hex.text, record.bossName,
@@ -4074,6 +4332,22 @@ local function BuildRecordDetail(record)
     lines[#lines + 1] = string.format("%s全团快照|r  %s%d 人 · %s|r",
         UI.hex.accent, UI.hex.dim,
         #snapshot.players, snapshot.zone or record.raid or "未知区域")
+    local clues = snapshot.clues
+    if clues then
+        local clueParts = {}
+        if clues.drinking and #clues.drinking > 0 then
+            clueParts[#clueParts + 1] = "喝水: " .. table.concat(clues.drinking, "、")
+        end
+        if clues.eating and #clues.eating > 0 then
+            clueParts[#clueParts + 1] = "进食: " .. table.concat(clues.eating, "、")
+        end
+        if clues.rocketBoots and #clues.rocketBoots > 0 then
+            clueParts[#clueParts + 1] = "火箭靴: " .. table.concat(clues.rocketBoots, "、")
+        end
+        if #clueParts > 0 then
+            lines[#lines + 1] = UI.hex.warning .. "现场线索|r  " .. table.concat(clueParts, " · ")
+        end
+    end
     if snapshot.mob and snapshot.mob.position then
         lines[#lines + 1] = string.format("%s怪物坐标: %.1f, %.1f|r", UI.hex.dim,
             snapshot.mob.position.x, snapshot.mob.position.y)
@@ -4640,14 +4914,14 @@ RefreshRecordList = function()
 
     local startIndex = (currentRecordPage - 1) * RECORDS_PER_PAGE + 1
     local endIndex = math.min(total, startIndex + RECORDS_PER_PAGE - 1)
-    local rowHeight = 54
+    local rowHeight = 68
     for recordIndex = startIndex, endIndex do
         local slot = recordIndex - startIndex + 1
         local record = filteredRecords[recordIndex]
         local row = recordRows[slot]
         if not row then
             row = CreateFrame("Button", nil, recordContent)
-            row:SetSize(278, 48)
+            row:SetSize(278, 62)
             row:SetPoint("TOPLEFT", 4, -((slot - 1) * rowHeight + 4))
             UI.ApplyCard(row, UI.colors.panelAlt, UI.colors.border, 8)
 
@@ -4688,10 +4962,12 @@ RefreshRecordList = function()
         row:ClearAllPoints()
         row:SetPoint("TOPLEFT", 4, -((slot - 1) * rowHeight + 4))
         local color = record.bossRelated and UI.hex.accent or UI.hex.warning
-        row.label:SetText(string.format("%s#%d|r  %s%s|r\n%s%s|r    %s%s|r",
-            UI.hex.accent, record.id, UI.hex.text,
-            record.mobDisplayName or record.mobName or "未知",
+        row.label:SetText(string.format("%s%s|r  %s%s|r  %s%s|r\n%s%s|r → %s%s|r  %s%s|r",
             UI.hex.dim, record.timeText or "未知时间",
+            ClassColor(record.pullerClass), tostring(record.puller or "未知"),
+            UI.hex.accent, record.pullTypeLabel or PULL_TYPE_LABELS.walk,
+            UI.hex.dim, record.action or record.typeLabel or "触发",
+            UI.hex.text, record.mobDisplayName or record.mobName or "未知",
             color, record.typeLabel or "怪物"))
         row:SetScript("OnClick", function()
             SelectRecord(record)
@@ -4748,11 +5024,17 @@ ResetWhoAddSettings = function()
     settings.soundKit = DEFAULT_SOUND_KIT
     settings.popupEnabled = true
     settings.popupScale = 1
+    settings.uiScale = 1
+    settings.ignoredPlayers = {}
     settings.includeDistance = true
     settings.theme = UI.ApplyTheme("classic", true, true)
     if type(WhoAddDB.minimap) ~= "table" then WhoAddDB.minimap = {} end
     WhoAddDB.minimap.minimapPos = 225
     WhoAddDB.minimap.hide = false
+    WhoAddDB.popupPosition = nil
+    WhoAddDB.ignoredPlayers = {}
+    if listFrame then listFrame:SetScale(1) end
+    if WhoAdd.SyncPopupPosition then WhoAdd.SyncPopupPosition() end
     if WhoAdd.RefreshMinimapIcon then WhoAdd.RefreshMinimapIcon() end
     pendingAnnouncements.items = {}
     pendingAnnouncements.readyAt = 0
@@ -4801,6 +5083,8 @@ settingsRightCard:SetPoint("BOTTOMRIGHT", 0, 0)
 local themeButton
 local SyncThemeButton
 local SyncThemeCharm
+local mainScaleButton
+local SyncMainScaleButton
 
 local function CreateSettingLabel(parent, text, x, y, template)
     local label = UI.Label(parent, text, template or "GameFontNormal")
@@ -4815,6 +5099,81 @@ local function CreateSettingCheck(parent, text, x, y, onClick, width)
     check:SetPoint("TOPLEFT", x, y)
     return check
 end
+
+local ignoreListButton = UI.Button(settingsPage, "忽略名单", 116, 28, "secondary")
+ignoreListButton:SetPoint("TOPRIGHT", -4, -2)
+ignoreListButton:SetFrameLevel(settingsPage:GetFrameLevel() + 41)
+local ignoreEditor = CreateFrame("Frame", "WhoAddIgnoreEditor", listFrame)
+ignoreEditor:SetSize(480, 270)
+ignoreEditor:SetPoint("CENTER", listFrame, "CENTER", 0, 20)
+ignoreEditor:SetFrameStrata("DIALOG")
+ignoreEditor:SetFrameLevel(listFrame:GetFrameLevel() + 60)
+UI.ApplyCard(ignoreEditor, UI.colors.panel, UI.colors.border, 8)
+ignoreEditor:EnableKeyboard(true)
+ignoreEditor:Hide()
+local ignoreTitle = UI.Label(ignoreEditor, "不通报名单", "GameFontNormalLarge", UI.colors.accent)
+ignoreTitle:SetPoint("TOPLEFT", 18, -14)
+local ignoreSubtitle = UI.Label(ignoreEditor,
+    "每行一个角色名（支持逗号、分号分隔）。名单内的开怪者仍会写入本地记录，但不会自动通报、弹窗或播放声音。",
+    "GameFontNormalSmall", UI.colors.textDim, 440)
+ignoreSubtitle:SetPoint("TOPLEFT", 18, -38)
+ignoreSubtitle:SetWordWrap(true)
+local ignoreEdit = UI.EditBox(ignoreEditor, "WhoAddIgnoreNames", 440, 150, true)
+ignoreEdit:SetPoint("TOPLEFT", 18, -82)
+ignoreEdit:SetAutoFocus(false)
+local ignoreCancel = UI.Button(ignoreEditor, "取消", 92, 30, "secondary")
+ignoreCancel:SetPoint("BOTTOMRIGHT", -18, 14)
+local ignoreSave = UI.Button(ignoreEditor, "保存名单", 100, 30, "primary")
+ignoreSave:SetPoint("RIGHT", ignoreCancel, "LEFT", -8, 0)
+
+local function BuildIgnoredPlayersText()
+    local names = {}
+    for _, display in pairs(settings.ignoredPlayers or {}) do names[#names + 1] = display end
+    table.sort(names)
+    return table.concat(names, "\n")
+end
+
+local function ParseIgnoredPlayers(text)
+    local parsed = {}
+    text = tostring(text or "")
+    for token in text:gmatch("[^,，;；\r\n]+") do
+        local name = token:gsub("^%s+", ""):gsub("%s+$", "")
+        if name ~= "" then parsed[string.lower(name)] = name end
+    end
+    return parsed
+end
+
+local function HideIgnoreEditor()
+    ignoreEditor:Hide()
+    ignoreEditor:EnableKeyboard(false)
+end
+
+local function ShowIgnoreEditor()
+    ignoreEdit:SetText(BuildIgnoredPlayersText())
+    ignoreEditor:Show()
+    ignoreEditor:Raise()
+    ignoreEditor:EnableKeyboard(true)
+    if ignoreEdit.SetFocus then ignoreEdit:SetFocus() end
+end
+
+ignoreListButton:SetScript("OnClick", ShowIgnoreEditor)
+ignoreListButton:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:ClearLines()
+    GameTooltip:AddLine("不通报名单", 1, 1, 1)
+    GameTooltip:AddLine("被忽略的开怪者只写本地记录，不触发自动通报、弹窗和声音。", 1, 0.82, 0, true)
+    GameTooltip:Show()
+end)
+ignoreListButton:SetScript("OnLeave", GameTooltip_Hide)
+ignoreCancel:SetScript("OnClick", HideIgnoreEditor)
+ignoreSave:SetScript("OnClick", function()
+    settings.ignoredPlayers = ParseIgnoredPlayers(ignoreEdit:GetText())
+    SaveSettings()
+    HideIgnoreEditor()
+end)
+ignoreEditor:SetScript("OnKeyDown", function(_, key)
+    if key == "ESCAPE" then HideIgnoreEditor() end
+end)
 
 do
     local leftTitle = UI.Label(settingsLeftCard, "通报行为", "GameFontNormalLarge", UI.colors.accent)
@@ -4907,6 +5266,7 @@ local templateSampleRecord = {
     bossName = "血领主曼多基尔",
     raid = "祖尔格拉布",
     action = "用 英勇打击 攻击了",
+    pullTypeLabel = "技能",
     timeText = "21:03:15",
     sourceLabel = "战斗日志",
     npcID = 14988,
@@ -5307,11 +5667,6 @@ do
     local themeWarningOpen = false
     local themeEggClicks = {}
     local themeCharmScale = 0.78
-    local legacyCharmScale = 0.34
-    local overviewCharmHost
-    local overviewCharacters
-    local raidAlertCharmHost
-    local raidAlertCharacters
 
     local function RefreshThemeTooltip()
         if not themeTooltipActive or not themeButton then return end
@@ -5494,13 +5849,6 @@ do
             themeInterval = 0.38,
             themeIndex = 1,
         }
-        themeMarquee.BuildChibiSet = function()
-            local set = {}
-            for _, key in ipairs({ "crimson", "violet", "ice" }) do
-                set[key] = BuildCharacterSprite(key, listFrame)
-            end
-            return set
-        end
         UI.themeMarquee = themeMarquee
         return themeMarquee
     end
@@ -5662,66 +6010,8 @@ do
         if state and state.characters then
             SyncCharmSet(state.characters, activeKey, animate, themeCharmScale)
         end
-        SyncCharmSet(overviewCharacters,
-            (overviewCharmHost and overviewCharmHost:IsShown()) and activeKey or nil,
-            animate, themeCharmScale)
-        SyncCharmSet(raidAlertCharacters, raidAlertCharmHost and activeKey or nil,
-            animate, legacyCharmScale)
     end
     WhoAdd.SyncThemeCharm = SyncThemeCharm
-
-    WhoAdd.SetThemeCharmHost = function(hostId, parent)
-        if hostId == "overview" then
-            overviewCharmHost = parent
-            if parent then
-                local state = themeMarquee or EnsureThemeMarquee()
-                if not overviewCharacters and state.BuildChibiSet then
-                    overviewCharacters = state.BuildChibiSet()
-                end
-                if overviewCharacters then
-                    for _, sprite in pairs(overviewCharacters) do
-                        if UI.CancelMotion then UI.CancelMotion(sprite) end
-                        sprite:SetParent(parent)
-                        sprite:ClearAllPoints()
-                        sprite:SetPoint("BOTTOM", parent, "TOPLEFT", 480, -14)
-                        sprite:SetFrameLevel(parent:GetFrameLevel() + 20)
-                        sprite:Hide()
-                        sprite:SetAlpha(0)
-                        sprite:SetScale(themeCharmScale)
-                    end
-                end
-            end
-        elseif hostId == "raidAlert" then
-            raidAlertCharmHost = parent
-            if parent then
-                if not themeMarquee then EnsureThemeMarquee() end
-                if not raidAlertCharacters then
-                    local set = {}
-                    for _, key in ipairs({ "crimson", "violet", "ice" }) do
-                        local definition = type(WhoAddLegacySprites) == "table"
-                            and WhoAddLegacySprites[key] or nil
-                        if definition then
-                            set[key] = WhoAdd.BuildPixelSprite(parent, definition,
-                                legacyCharmScale, "RIGHT", "LEFT", 29, 0, 20)
-                        end
-                    end
-                    raidAlertCharacters = set
-                else
-                    for _, sprite in pairs(raidAlertCharacters) do
-                        if UI.CancelMotion then UI.CancelMotion(sprite) end
-                        sprite:SetParent(parent)
-                        sprite:ClearAllPoints()
-                        sprite:SetPoint("RIGHT", parent, "LEFT", 29, 0)
-                        sprite:SetFrameLevel(parent:GetFrameLevel() + 20)
-                        sprite:Hide()
-                        sprite:SetAlpha(0)
-                        sprite:SetScale(legacyCharmScale)
-                    end
-                end
-            end
-        end
-        SyncThemeCharm(true)
-    end
 
     local function SyncThemeCharacters(state, animate)
         if not state or not state.characters then return end
@@ -5982,6 +6272,29 @@ do
         ShowPullPopup(testRecord, true)
         PlayAlertSound(true)
     end)
+
+    mainScaleButton = UI.Button(settingsRightCard, "", 94, 30, "secondary")
+    mainScaleButton:SetPoint("TOPLEFT", 264, -248)
+    local function RefreshMainScaleButton()
+        mainScaleButton:SetText(string.format("界面%d%%", math.floor((tonumber(settings.uiScale) or 1) * 100 + 0.5)))
+    end
+    mainScaleButton:SetScript("OnClick", function()
+        local options = { 0.85, 0.90, 1.00, 1.10 }
+        local current = tonumber(settings.uiScale) or 1
+        local nextScale = options[1]
+        for index = 1, #options do
+            if math.abs(options[index] - current) < 0.001 then
+                nextScale = options[(index % #options) + 1]
+                break
+            end
+        end
+        settings.uiScale = nextScale
+        if listFrame then listFrame:SetScale(nextScale) end
+        RefreshMainScaleButton()
+        SaveSettings()
+    end)
+    SyncMainScaleButton = RefreshMainScaleButton
+    RefreshMainScaleButton()
 end
 
 do
@@ -6053,6 +6366,7 @@ SyncSettingsUI = function()
         popupScaleValue:SetText(string.format("%d%%",
             math.floor((tonumber(settings.popupScale) or 1) * 100 + 0.5)))
     end
+    if SyncMainScaleButton then SyncMainScaleButton() end
     if SyncThemeButton then SyncThemeButton() end
     soundCheck:SetChecked(settings.soundEnabled)
 end
@@ -6075,19 +6389,21 @@ bossSubtitle:SetPoint("TOPLEFT", 16, -35)
 local bossBadge = UI.Label(bossCard, "WOTLK RAID DATA", "GameFontNormalSmall", UI.colors.accent)
 bossBadge:SetPoint("TOPRIGHT", -16, -16)
 bossBadge:SetJustifyH("RIGHT")
+bossBadge:Hide()
 
 local bossScroll = UI.CreateScroll(bossCard, "WhoAddLiteBossScroll")
-bossScroll:SetPoint("TOPLEFT", 16, -56)
+bossScroll:SetPoint("TOPLEFT", 16, -92)
 bossScroll:SetPoint("BOTTOMRIGHT", -18, -12)
 
 local bossContent = CreateFrame("Frame", nil, bossScroll)
 bossContent:SetSize(836, 400)
 bossScroll:SetScrollChild(bossContent)
 
-local bossText = UI.Label(bossContent, "", "ChatFontNormal", UI.colors.text, 836)
-bossText:SetPoint("TOPLEFT", 4, -4)
-bossText:SetJustifyH("LEFT")
-bossText:SetWordWrap(true)
+local bossSearch = ""
+local bossSearchBox
+local bossCollapsed = {}
+local bossHeaderPool = {}
+local bossLinePool = {}
 
 local function FormatIdList(ids, limit)
     if not ids or #ids == 0 then return "无" end
@@ -6098,71 +6414,170 @@ local function FormatIdList(ids, limit)
     return table.concat(parts, ", ")
 end
 
+bossSearchBox = UI.EditBox(bossCard, "WhoAddBossSearchBox", 190, 27)
+bossSearchBox:SetPoint("TOPRIGHT", -76, -10)
+if bossSearchBox.SetMaxLetters then bossSearchBox:SetMaxLetters(60) end
+bossSearchBox:HookScript("OnTextChanged", function(self)
+    bossSearch = tostring(self:GetText() or "")
+    if RefreshBossList then RefreshBossList() end
+end)
+bossSearchBox:HookScript("OnEscapePressed", function(self)
+    self:SetText("")
+    self:ClearFocus()
+end)
+bossSearchBox:HookScript("OnEnterPressed", function(self)
+    self:ClearFocus()
+    if RefreshBossList then RefreshBossList() end
+end)
+local bossClearSearch = UI.Button(bossCard, "清除", 56, 27, "ghost")
+bossClearSearch:SetPoint("TOPRIGHT", -16, -10)
+bossClearSearch:SetScript("OnClick", function()
+    bossSearchBox:SetText("")
+    bossSearchBox:ClearFocus()
+end)
+
+local function BossMatchesSearch(raid, boss, keyword)
+    if keyword == "" then return true end
+    local parts = { raid or "", boss.name or "", tostring(boss.raid or "") }
+    for _, id in ipairs(boss.ids or {}) do parts[#parts + 1] = tostring(id) end
+    for _, id in ipairs(boss.adds or {}) do parts[#parts + 1] = tostring(id) end
+    for _, npcId in ipairs(boss.openings or {}) do
+        parts[#parts + 1] = tostring(npcId)
+        local dialogue = DIALOGUE_NPCS[npcId]
+        if dialogue then parts[#parts + 1] = tostring(dialogue.name or "") end
+        if OPENING_NAME_OVERRIDES[npcId] then
+            parts[#parts + 1] = tostring(OPENING_NAME_OVERRIDES[npcId])
+        end
+    end
+    if boss.dynamic then parts[#parts + 1] = "动态识别" end
+    return table.concat(parts, " "):lower():find(keyword, 1, true) ~= nil
+end
+
+local function AcquireBossHeader(index)
+    local header = bossHeaderPool[index]
+    if not header then
+        header = UI.Button(bossContent, "", 820, 26, "secondary")
+        header:SetScript("OnClick", function(self)
+            local raid = self.raidKey
+            if not raid then return end
+            bossCollapsed[raid] = not bossCollapsed[raid]
+            if RefreshBossList then RefreshBossList() end
+        end)
+        bossHeaderPool[index] = header
+    end
+    return header
+end
+
+local function AcquireBossLine(index)
+    local label = bossLinePool[index]
+    if not label then
+        label = UI.Label(bossContent, "", "ChatFontNormal", UI.colors.text, 816)
+        label:SetJustifyH("LEFT")
+        label:SetWordWrap(true)
+        bossLinePool[index] = label
+    end
+    return label
+end
+
 RefreshBossList = function()
+    local keyword = bossSearch:gsub("^%s+", ""):gsub("%s+$", ""):lower()
     local grouped = {}
     local raidOrder = {}
-    for _, raid in ipairs(RAID_ORDER) do
-        grouped[raid] = {}
-        raidOrder[#raidOrder + 1] = raid
-    end
+    for _, raid in ipairs(RAID_ORDER) do grouped[raid] = {}; raidOrder[#raidOrder + 1] = raid end
     for _, boss in ipairs(BOSS_LIST) do
         local raid = boss.raid or "其他"
-        if not grouped[raid] then
-            grouped[raid] = {}
-            raidOrder[#raidOrder + 1] = raid
-        end
+        if not grouped[raid] then grouped[raid] = {}; raidOrder[#raidOrder + 1] = raid end
         grouped[raid][#grouped[raid] + 1] = boss
     end
 
-    local lines = {}
-    lines[#lines + 1] = UI.hex.accent .. "WhoAdd Boss 资料库|r"
-    lines[#lines + 1] = UI.hex.dim .. "支持首领本体、关联小怪、开怪 NPC 与动态遭遇战识别。|r"
-    lines[#lines + 1] = ""
-
+    local headerIndex, lineIndex, y = 0, 0, 4
     for _, raid in ipairs(raidOrder) do
-        local bosses = grouped[raid]
-        if bosses and #bosses > 0 then
-            lines[#lines + 1] = string.format("%s%s|r  %s(%d)|r", UI.hex.accent, raid, UI.hex.dim, #bosses)
-            for _, boss in ipairs(bosses) do
-                local special = ""
-                if boss.dynamic then special = "  " .. UI.hex.dim .. "动态识别|r" end
-                lines[#lines + 1] = string.format("  %s%s|r%s  %sNPC: %s|r",
-                    UI.hex.text, boss.name, special, UI.hex.dim, FormatIdList(boss.ids, 8))
-                if boss.adds and #boss.adds > 0 then
-                    lines[#lines + 1] = string.format("    %s关联小怪|r: %s%s|r",
-                        UI.hex.warning, UI.hex.dim, FormatIdList(boss.adds, 10))
-                end
-                if boss.openings and #boss.openings > 0 then
-                    local labels = {}
-                    for _, npcId in ipairs(boss.openings) do
-                        local dialogue = DIALOGUE_NPCS[npcId]
-                        local npcName = dialogue and dialogue.name or OPENING_NAME_OVERRIDES[npcId]
-                        if npcName then
-                            local suffix = dialogue and ("·" .. (dialogue.label or "开怪")) or ""
-                            labels[#labels + 1] = string.format("%s(%d%s)", npcName, npcId,
-                                suffix)
-                        else
-                            labels[#labels + 1] = tostring(npcId)
-                        end
+        local matches = {}
+        for _, boss in ipairs(grouped[raid] or {}) do
+            if BossMatchesSearch(raid, boss, keyword) then matches[#matches + 1] = boss end
+        end
+        if #matches > 0 then
+            headerIndex = headerIndex + 1
+            local header = AcquireBossHeader(headerIndex)
+            header.raidKey = raid
+            local collapsed = bossCollapsed[raid] and true or false
+            header:SetText(string.format("%s %s (%d)", collapsed and "▶" or "▼", raid, #matches))
+            header:ClearAllPoints()
+            header:SetPoint("TOPLEFT", 4, -y)
+            header:Show()
+            y = y + 30
+            if not collapsed then
+                for _, boss in ipairs(matches) do
+                    local lines = {}
+                    local special = boss.dynamic and "  " .. UI.hex.dim .. "动态识别|r" or ""
+                    lines[#lines + 1] = string.format("%s%s|r%s  %sNPC: %s|r",
+                        UI.hex.text, boss.name, special, UI.hex.dim, FormatIdList(boss.ids, 8))
+                    if boss.adds and #boss.adds > 0 then
+                        lines[#lines + 1] = string.format("  %s关联小怪|r: %s%s|r",
+                            UI.hex.warning, UI.hex.dim, FormatIdList(boss.adds, 10))
                     end
-                    lines[#lines + 1] = "    " .. UI.hex.success .. "开怪NPC|r: " ..
-                        UI.hex.dim .. table.concat(labels, ", ") .. "|r"
+                    if boss.openings and #boss.openings > 0 then
+                        local labels = {}
+                        for _, npcId in ipairs(boss.openings) do
+                            local dialogue = DIALOGUE_NPCS[npcId]
+                            local npcName = dialogue and dialogue.name or OPENING_NAME_OVERRIDES[npcId]
+                            if npcName then
+                                local suffix = dialogue and ("·" .. (dialogue.label or "开怪")) or ""
+                                labels[#labels + 1] = string.format("%s(%d%s)", npcName, npcId, suffix)
+                            else
+                                labels[#labels + 1] = tostring(npcId)
+                            end
+                        end
+                        lines[#lines + 1] = "  " .. UI.hex.success .. "开怪NPC|r: " ..
+                            UI.hex.dim .. table.concat(labels, ", ") .. "|r"
+                    end
+                    lineIndex = lineIndex + 1
+                    local label = AcquireBossLine(lineIndex)
+                    label:ClearAllPoints()
+                    label:SetPoint("TOPLEFT", 12, -y)
+                    label:SetWidth(808)
+                    label:SetText(table.concat(lines, "\n"))
+                    label:Show()
+                    local measured = label.GetStringHeight and tonumber(label:GetStringHeight()) or nil
+                    y = y + math.max(24, (measured or 22) + 6)
                 end
             end
-            lines[#lines + 1] = ""
+            y = y + 4
         end
     end
 
-    lines[#lines + 1] = UI.hex.success .. "特殊规则|r"
-    lines[#lines + 1] = "  · 十字军的试炼 1-4：诺森德猛兽使用 34816/35909，加拉克苏斯使用 35035，阵营冠军使用 35766，瓦格里双子使用 35770；同时合并对话者与正常 BOSS/ADD 开怪者。"
-    lines[#lines + 1] = "  · 锋鳞：团队目标指向远征军指挥官 33210 后，沿用对话开怪检测。"
-    lines[#lines + 1] = "  · 尤格-萨隆：命中“监狱/疯狂阶梯”后读取当前副本 CD，确认维扎克斯将军已击杀并脱离将军战斗，才启用首战检测；守护者和触须不作为单独开怪依据。"
-    lines[#lines + 1] = "  · 基尔加丹：欺诈者之手 25588 记录为关联小怪，并参与“仅通报团队 Boss”范围。"
-    lines[#lines + 1] = "  · 首领召唤出的 NPC 若未静态列出，会依据 SPELL_SUMMON 来源动态归入对应首领。"
+    if keyword == "" then
+        lineIndex = lineIndex + 1
+        local rules = AcquireBossLine(lineIndex)
+        rules:ClearAllPoints()
+        rules:SetPoint("TOPLEFT", 12, -y)
+        rules:SetWidth(808)
+        rules:SetText(table.concat({
+            UI.hex.success .. "特殊规则|r",
+            "  · 十字军的试炼 1-4：诺森德猛兽使用 34816/35909，加拉克苏斯使用 35035，阵营冠军使用 35766，瓦格里双子使用 35770；对话者与正常 BOSS/ADD 开怪者合并。",
+            "  · 锋鳞：团队目标指向远征军指挥官 33210 后沿用对话开怪检测。",
+            "  · 尤格-萨隆：命中“监狱/疯狂阶梯”后读取当前副本 CD，确认维扎克斯将军已击杀并脱离将军战斗，才启用首战检测；守护者和触须不作为单独开怪依据。",
+            "  · 基尔加丹：欺诈者之手 25588 记录为关联小怪，并参与“仅通报团队 Boss”范围。",
+            "  · 首领召唤物会依据 SPELL_SUMMON 来源动态归入对应首领。",
+        }, "\n"))
+        rules:Show()
+        local measured = rules.GetStringHeight and tonumber(rules:GetStringHeight()) or nil
+        y = y + math.max(90, (measured or 80) + 8)
+    end
 
-    bossText:SetText(table.concat(lines, "\n"))
-    local height = math.max(400, bossText:GetStringHeight() + 30)
-    bossContent:SetHeight(height)
+    if headerIndex == 0 then
+        headerIndex = 1
+        local header = AcquireBossHeader(1)
+        header.raidKey = nil
+        header:SetText("没有匹配的首领资料")
+        header:ClearAllPoints()
+        header:SetPoint("TOPLEFT", 4, -4)
+        header:Show()
+        y = 40
+    end
+    for index = headerIndex + 1, #bossHeaderPool do bossHeaderPool[index]:Hide() end
+    for index = lineIndex + 1, #bossLinePool do bossLinePool[index]:Hide() end
+    bossContent:SetHeight(math.max(180, y + 18))
     if bossScroll.UpdateScrollRange then bossScroll.UpdateScrollRange() end
 end
 end
@@ -6191,7 +6606,6 @@ SelectTab = function(index)
 end
 end
 
-WhoAdd.loadStage = "构建主界面"
 do
     local ok, err = pcall(BuildMainUI)
     if not ok then
@@ -6199,7 +6613,6 @@ do
         print("|cffff4444[WhoAdd Lite]|r 开怪检测仍会继续加载，请把这条错误反馈给作者。")
     end
 end
-WhoAdd.loadStage = "注册事件"
 
 UpdateWindowPosition = function()
     local window = type(WhoAddDB) == "table" and WhoAddDB.window
@@ -6708,3 +7121,52 @@ WhoAdd:SetScript("OnEvent", function(_, event, ...)
         return
     end
 end)
+-- Lite 斜杠命令
+SLASH_WHOADD1 = "/wadd"
+SLASH_WHOADD2 = "/whoadd"
+local function LiteOpenTab(index)
+    WhoAdd.EnsureMainFrameOnScreen()
+    SelectTab(index)
+end
+SlashCmdList["WHOADD"] = function(message)
+    local command = string.lower((tostring(message or ""):match("^(%S*)")) or "")
+    local ok, err = pcall(function()
+        if command == "" then LiteOpenTab(1)
+        elseif command == "close" then WhoAdd.DismissMainFrame()
+        elseif command == "reset" then ClearRecords()
+        elseif command == "settings" or command == "config" then LiteOpenTab(2)
+        elseif command == "bosses" or command == "data" then LiteOpenTab(3)
+        elseif command == "all" then SetReportMode("all")
+        elseif command == "boss" then SetReportMode("boss")
+        elseif command == "none" then SetReportMode("none")
+        elseif command == "save" then SaveSettings()
+        elseif command == "scale" then
+            local options = { 0.85, 0.90, 1.00, 1.10 }
+            local current = tonumber(settings.uiScale) or 1
+            local nextScale = options[1]
+            for i = 1, #options do
+                if math.abs(options[i] - current) < 0.001 then nextScale = options[i % #options + 1]; break end
+            end
+            settings.uiScale = nextScale
+            listFrame:SetScale(nextScale)
+            SaveSettings()
+            if SyncSettingsUI then SyncSettingsUI() end
+            print("|cff66ccff[WhoAdd Lite]|r 主界面缩放：" .. math.floor(nextScale * 100 + 0.5) .. "%")
+        elseif command == "test" then
+            local record = selectedRecord or {
+                puller = UnitName("player") or "测试玩家", mobDisplayName = "测试首领", mobName = "测试首领",
+                action = "触发了", pullTypeLabel = "技能", bossName = "WhoAdd 测试", sourceLabel = "本地测试",
+                role = "boss", distance = 18.6, timeText = date("%H:%M:%S"),
+            }
+            if not ShowPullPopup(record, true) then error("弹窗对象未创建或被隐藏") end
+            PlayAlertSound(true)
+        elseif command == "debug" then
+            debugEnabled = not debugEnabled
+            SaveSettings(true)
+            print("|cff66ccff[WhoAdd Lite]|r 调试输出：" .. (debugEnabled and "开启" or "关闭"))
+        else
+            print("|cff66ccff[WhoAdd Lite]|r 指令：/wadd | close | reset | settings | bosses | all | boss | none | save | scale | test | debug")
+        end
+    end)
+    if not ok then print("|cffff4444[WhoAdd Lite]|r 指令执行失败：" .. tostring(err)) end
+end
