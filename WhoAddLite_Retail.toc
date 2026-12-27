@@ -2,7 +2,7 @@
 ## Title: WhoAdd Lite - 首拉通报与快照
 ## Notes: 首拉通报、全团快照与开怪记录
 ## Author: 陳年老醋-时光VI<肯瑞托>公会
-## Version: 5.0-distribution
+## Version: 5.1.0-distribution
 ## IconTexture: Interface\AddOns\WhoAddLite\Media\WhoAddIcon
 ## SavedVariables: WhoAddDB
 ## AllowLoadGameType: standard, camelot
@@ -20,3 +20,6 @@ WhoAddLite.lua
 Modules\LinkedPulls.lua
 Modules\YoggPrison.lua
 Modules\KarazhanChess.lua
+Modules\BuffLite.lua
+Modules\BuffShareLite.lua
+Modules\MarkLockLite.lua

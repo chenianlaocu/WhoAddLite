@@ -6,7 +6,7 @@ local WA = select(2, ...)
 WA.addonName = ...
 
 local WhoAdd = CreateFrame("Frame")
-local WhoAddVersion = "5.0-distribution"
+local WhoAddVersion = "5.1.0-distribution"
 _G.WhoAddLiteVersion = WhoAddVersion
 
 pcall(WhoAdd.RegisterEvent, WhoAdd, "ADDON_LOADED")
@@ -35,6 +35,8 @@ if not WA.IsForever then
     pcall(WhoAdd.RegisterEvent, WhoAdd, "COMBAT_LOG_EVENT_UNFILTERED")
 end
 pcall(WhoAdd.RegisterEvent, WhoAdd, "RAID_INFO_UPDATE")
+pcall(WhoAdd.RegisterEvent, WhoAdd, "START_PLAYER_COUNTDOWN")
+pcall(WhoAdd.RegisterEvent, WhoAdd, "CANCEL_PLAYER_COUNTDOWN")
 
 -- ============================================================
 -- 基础常量
@@ -330,6 +332,7 @@ local TEMPLATE_TOKEN_DEFS = {
     { key = "source", label = "检测来源" },
     { key = "npcid", label = "NPC ID" },
     { key = "count", label = "团队人数" },
+    { key = "countdown", label = "倒数状态" },
 }
 local TEMPLATE_TOKEN_ALIASES = {
     dialogue = "npc",
@@ -555,6 +558,23 @@ end
 
 local function SanitizeStoredRecord(record)
     if type(record) ~= "table" then return nil end
+    -- 清理旧版本对黄名（不可走近引怪）首领产生的错误“走近引怪/目标锁定”记录：
+    -- 例如午夜先手未命中坦克时，旧逻辑会抢在猎人的爆炸射击伤害前把坦克记为开怪者。
+    local catalog = WA.Catalog or {}
+    local npcId = tonumber(record.npcID)
+    if not npcId and record.mobGUID then
+        npcId = tonumber(tostring(record.mobGUID):match("Creature%-%d+%-%d+%-%d+%-%d+%-?(%d+)"))
+    end
+    local noWalk = (npcId and catalog.noWalkPullBossIds and catalog.noWalkPullBossIds[npcId])
+        or (record.mobName and catalog.noWalkPullBossNames and catalog.noWalkPullBossNames[record.mobName])
+    if noWalk then
+        local action = tostring(record.action or "")
+        local label = tostring(record.pullTypeLabel or "")
+        if label == "走近引怪" or record.pullType == "walk" or action == "锁定了"
+            or (action:find("被", 1, true) and action:find("走近引怪", 1, true)) then
+            return nil
+        end
+    end
     record.boss = nil
     record.id = tonumber(record.id) or 0
     record.epoch = tonumber(record.epoch)
@@ -714,7 +734,7 @@ local function LoadSettings()
             end
         end
     end
-    settings.selectedTab = math.max(1, math.min(3, tonumber(WhoAddDB.selectedTab) or 1))
+    settings.selectedTab = math.max(1, math.min(WhoAdd.LiteTabCount or 3, tonumber(WhoAddDB.selectedTab) or 1))
     selectedTab = settings.selectedTab
     debugEnabled = WhoAddDB.debug == true
 end
@@ -1092,6 +1112,27 @@ local function IsHostileUnit(unit)
     return reaction and reaction <= 4 and true or false
 end
 
+-- 黄名（中立）BOSS：不会走近引怪，只能由技能/伤害事件开怪。
+local NO_WALK_PULL_BOSS_IDS = WA.Catalog.noWalkPullBossIds or {}
+local NO_WALK_PULL_BOSS_NAMES = WA.Catalog.noWalkPullBossNames or {}
+local observedNeutralBoss = {}
+
+local function IsNoWalkPullBoss(boss, npcId, name)
+    if npcId and NO_WALK_PULL_BOSS_IDS[tonumber(npcId) or 0] then return true end
+    local bossName = boss and boss.name or name
+    if bossName and NO_WALK_PULL_BOSS_NAMES[bossName] then return true end
+    if name and NO_WALK_PULL_BOSS_NAMES[name] then return true end
+    return false
+end
+
+-- 观察到的中立（黄名）单位：用于兜底识别数据库里没有收录的同类 BOSS。
+local function RememberNeutralBoss(guid, unit)
+    if not guid or not unit or not UnitReaction then return observedNeutralBoss[guid] == true end
+    local ok, reaction = pcall(UnitReaction, "player", unit)
+    if ok and tonumber(reaction) == 4 then observedNeutralBoss[guid] = true end
+    return observedNeutralBoss[guid] == true
+end
+
 local function FindUnitForGUID(guid)
     if not guid then return nil end
 
@@ -1301,6 +1342,183 @@ local function SnapshotPlayer(unit, mobUnit)
     }
 end
 
+-- ============================================================
+-- 开怪倒数状态：MRT / DBM / 暴雪自带倒数
+-- ============================================================
+
+do
+    local blizzardCountdownUntil = 0
+    local combatCountdown
+    local combatCountdownAt = 0
+    local recentCountdown
+    local recentCountdownAt = 0
+    local RECENT_COUNTDOWN_GRACE = 2.5
+
+    local DBM_PULL_NAMES = {
+        ["开怪倒计时"] = true,
+        ["Pull in"] = true,
+        ["戰鬥準備"] = true,
+        ["Puxando em"] = true,
+        ["Pull dans"] = true,
+        ["Iniciando en"] = true,
+        ["Ingaggio"] = true,
+        ["풀링"] = true,
+        ["Атака"] = true,
+    }
+
+    local function GetBlizzardCountdown()
+        local now = GetTime()
+        if blizzardCountdownUntil > now then
+            return blizzardCountdownUntil - now
+        end
+        local tracker = _G.TimerTrackerTimer1
+        local remaining = tracker and tonumber(tracker.time)
+        if remaining and remaining > 0 then
+            return remaining
+        end
+        return nil
+    end
+
+    local function GetDBMCountdown()
+        local DBT = _G.DBT
+        if not DBT or type(DBT.GetBarIterator) ~= "function" then return nil end
+        local names = DBM_PULL_NAMES
+        local coreL = _G.DBM_CORE_L
+        if type(coreL) == "table" and type(coreL.TIMER_PULL) == "string" then
+            names = {}
+            for key in pairs(DBM_PULL_NAMES) do names[key] = true end
+            names[coreL.TIMER_PULL] = true
+        end
+        local best
+        pcall(function()
+            for bar in DBT:GetBarIterator() do
+                if bar and names[bar.id] then
+                    local remaining = tonumber(bar.timer)
+                    if remaining and remaining > 0 and (not best or remaining > best) then
+                        best = remaining
+                    end
+                end
+            end
+        end)
+        return best
+    end
+
+    local function GetMRTCountdown()
+        local VMRT = _G.VMRT
+        local timers = VMRT and VMRT.Timers
+        local db = timers and timers.db
+        local remaining = db and tonumber(db.timertopull)
+        if remaining and remaining > 0 then
+            return remaining
+        end
+        return nil
+    end
+
+    local function BuildState(entries)
+        local sources = {}
+        local bestSeconds
+        for _, entry in ipairs(entries) do
+            local seconds = tonumber(entry.seconds)
+            if seconds and seconds > 0 then
+                sources[#sources + 1] = entry.source
+                if not bestSeconds or seconds > bestSeconds then bestSeconds = seconds end
+            end
+        end
+        if not bestSeconds then
+            return { active = false }
+        end
+        return {
+            active = true,
+            seconds = math.floor(bestSeconds * 10 + 0.5) / 10,
+            source = table.concat(sources, "/"),
+        }
+    end
+
+    local API = {}
+    WhoAdd.PullCountdown = API
+
+    local function RawState()
+        return BuildState({
+            { source = "暴雪", seconds = GetBlizzardCountdown() },
+            { source = "DBM", seconds = GetDBMCountdown() },
+            { source = "MRT", seconds = GetMRTCountdown() },
+        })
+    end
+
+    function API.GetState()
+        return RawState()
+    end
+
+    function API.Tick()
+        local state = RawState()
+        if state.active then
+            recentCountdown = state
+            recentCountdownAt = GetTime()
+        end
+    end
+
+    function API.OnEvent(event, ...)
+        if event == "START_PLAYER_COUNTDOWN" then
+            local _, timeRemaining = ...
+            timeRemaining = tonumber(timeRemaining)
+            if timeRemaining and timeRemaining > 0 then
+                blizzardCountdownUntil = GetTime() + timeRemaining
+            end
+            return true
+        elseif event == "CANCEL_PLAYER_COUNTDOWN" then
+            blizzardCountdownUntil = 0
+            return true
+        end
+    end
+
+    function API.CaptureCombatStart()
+        if combatCountdownAt == 0 then
+            combatCountdown = API.GetState()
+            combatCountdownAt = GetTime()
+        end
+    end
+
+    function API.ResetCombatStart()
+        combatCountdown = nil
+        combatCountdownAt = 0
+        recentCountdown = nil
+        recentCountdownAt = 0
+    end
+
+    function API.GetStateForSnapshot()
+        local state = RawState()
+        if state.active then
+            recentCountdown = state
+            recentCountdownAt = GetTime()
+            return state
+        end
+        if recentCountdown and (GetTime() - recentCountdownAt) <= RECENT_COUNTDOWN_GRACE then
+            return {
+                active = true,
+                seconds = 0,
+                source = recentCountdown.source,
+                ended = true,
+            }
+        end
+        if combatCountdown and combatCountdown.active
+            and (GetTime() - combatCountdownAt) <= 15
+            and combatStartedAt and (GetTime() - combatStartedAt) <= 15 then
+            return combatCountdown
+        end
+        return state
+    end
+
+    function API.Format(state)
+        if type(state) ~= "table" then return "未知" end
+        if not state.active then return "未在倒数" end
+        local text = string.format("倒数 %.1f 秒", tonumber(state.seconds) or 0)
+        if state.source and state.source ~= "" then
+            text = text .. "（" .. state.source .. "）"
+        end
+        return text
+    end
+end
+
 local function CaptureSnapshot(mobGUID, mobName, mobUnit)
     if mobUnit and (not UnitExists(mobUnit) or UnitGUID(mobUnit) ~= mobGUID) then
         mobUnit = nil
@@ -1338,6 +1556,9 @@ local function CaptureSnapshot(mobGUID, mobName, mobUnit)
         end
     end
     snapshot.clues = { eating = {}, drinking = {}, rocketBoots = {} }
+    if WhoAdd.PullCountdown then
+        snapshot.countdown = WhoAdd.PullCountdown.GetStateForSnapshot()
+    end
     for _, player in ipairs(snapshot.players) do
         local states = player.states or {}
         if states.eating then snapshot.clues.eating[#snapshot.clues.eating + 1] = player.name end
@@ -1354,6 +1575,7 @@ end
 -- ============================================================
 
 UI = {}
+WhoAdd.UI = UI
 UI.themeOrder = { "classic", "mist", "dusk", "forest", "sand", "crimson", "violet", "ice" }
 UI.themes = {
     classic = {
@@ -2856,9 +3078,13 @@ local function ShowPullPopup(record, force)
         UI.hex.text, record.mobDisplayName or record.mobName or "未知", distance))
 
     local target = record.bossName and ("首领: " .. record.bossName) or ("类型: " .. popupType)
-    popupSub:SetText(string.format("%s%s · 开怪类型：%s · %s|r", UI.hex.dim,
+    local countdownSuffix = ""
+    if record.countdownActive and record.countdownText then
+        countdownSuffix = " · " .. record.countdownText
+    end
+    popupSub:SetText(string.format("%s%s · 开怪类型：%s · %s%s|r", UI.hex.dim,
         target, record.pullTypeLabel or PULL_TYPE_LABELS.walk,
-        record.sourceLabel or record.source or "未知来源"))
+        record.sourceLabel or record.source or "未知来源", countdownSuffix))
 
     if record.npcClickerText and record.npcClickerText ~= "" then
         popupNpc:SetText(UI.hex.accent .. "对话开怪者|r\n" ..
@@ -2931,6 +3157,7 @@ local function RenderTemplate(record, templateOverride)
         source = record.sourceLabel or record.source or "",
         npcid = record.npcID and tostring(record.npcID) or "",
         count = record.snapshot and tostring(#record.snapshot.players) or "0",
+        countdown = record.countdownText or "",
         npc = record.npcClickerChat and ("对话人：" .. record.npcClickerChat) or "",
         -- 兼容 4.6.9 及更早模板；构建器和新存档统一使用 {npc}。
         dialogue = record.npcClickerChat and ("对话人：" .. record.npcClickerChat) or "",
@@ -3101,6 +3328,11 @@ local function BuildRecord(info, snapshot)
     end
     record.distance = pullerDistance or snapshot.localDistance
     record.pullerClass = pullerClass
+    record.countdown = snapshot.countdown
+    record.countdownActive = type(snapshot.countdown) == "table" and snapshot.countdown.active == true or false
+    record.countdownSeconds = type(snapshot.countdown) == "table" and snapshot.countdown.seconds or nil
+    record.countdownSource = type(snapshot.countdown) == "table" and snapshot.countdown.source or nil
+    record.countdownText = WhoAdd.PullCountdown and WhoAdd.PullCountdown.Format(snapshot.countdown) or nil
 
     nextPullID = nextPullID + 1
     return record
@@ -3320,6 +3552,9 @@ local function EvaluateNpcTarget(unit, source)
     if not hostile and not boss then return end
     if role == "add" and not CanAddBePullEvidence(npcId, boss) then return end
 
+    local noWalkPull = IsNoWalkPullBoss(boss, npcId, name)
+    if not noWalkPull and boss then noWalkPull = RememberNeutralBoss(guid, unit) end
+
         local targetUnit = UnitTargetToken(unit)
     local targetGUID = UnitExists(targetUnit) and UnitGUID(targetUnit) or nil
     local previous = lastTargets[guid]
@@ -3335,9 +3570,17 @@ local function EvaluateNpcTarget(unit, source)
     local action = "锁定了"
     local evidence = source or "SCAN"
     local cast = recentCastByDest[guid]
-    if cast and GetTime() - cast.at <= ACTION_LOOKUP_WINDOW
-        and (not pullerName or cast.puller == pullerName) then
-        action = "用 " .. cast.spell .. " 攻击了"
+    local castMatched = cast and cast.puller
+        and GetTime() - (tonumber(cast.at) or 0) <= ACTION_LOOKUP_WINDOW
+    if not castMatched and noWalkPull then
+        -- 黄名（中立）BOSS 不会走近引怪：没有玩家施法线索时，不按“目标锁定”判定。
+        return
+    end
+    if castMatched then
+        -- 怪物被玩家技能打中后可能先打坦克，不能再用怪物当前目标覆盖刚刚的施法者。
+        pullerName = cast.puller
+        pullerGUID = cast.pullerGUID or pullerGUID
+        action = "用 " .. (cast.spell or "未知技能") .. " 攻击了"
         evidence = "LOG_CAST"
         recentCastByDest[guid] = nil
     elseif previous and previous.targetGUID == targetGUID then
@@ -3355,6 +3598,7 @@ local function EvaluateNpcTarget(unit, source)
         source = evidence,
         action = action,
         evidence = source or "SCAN",
+        pullType = castMatched and cast.isPet and "pet" or nil,
     })
 end
 
@@ -3389,6 +3633,7 @@ local function VerifyCastPull(pending)
             or pending.evidence == "SPELL_AURA_APPLIED_DOSE")
             and ("用 " .. pending.spell .. " 触发了") or ("用 " .. pending.spell .. " 攻击了"),
         evidence = pending.evidence or "SPELL_CAST_SUCCESS",
+        pullType = pending.pullType,
     })
 end
 
@@ -3469,6 +3714,7 @@ local function ResetCombatState(reason)
     suppressCurrentCombat = false
     reportedMobs = {}
     dynamicAddBoss = {}
+    observedNeutralBoss = {}
     lastTargets = {}
     recentCastByDest = {}
     npcInteractions = {}
@@ -3483,6 +3729,7 @@ local function ResetCombatState(reason)
     initialAddReports = 0
     dialogueFallbackGeneration = dialogueFallbackGeneration + 1
     combatStartedAt = nil
+    if WhoAdd.PullCountdown then WhoAdd.PullCountdown.ResetCombatStart() end
     firstPullReported = false
     activeEncounter = nil
     WhoAdd.firstCombatPlayer = nil
@@ -3588,6 +3835,10 @@ local function HandleCombatLog()
             role = "add"
         end
 
+        -- 宠物/守护者（猎人宠物、术士恶魔、DK 亡者大军等）开怪：归属到主人并标记为“宠物”开怪类型。
+        local sourceIsPet = petOwnerMap[sourceGUID] ~= nil or summonMap[sourceGUID] ~= nil
+            or (sourceFlags and bit.band(sourceFlags, (COMBATLOG_OBJECT_TYPE_PET or 0x00001000) + (COMBATLOG_OBJECT_TYPE_GUARDIAN or 0x00002000)) > 0) or false
+
         local puller, pullerGUID = ResolveOwnerByGUID(sourceGUID, sourceName)
         if role == "opening" or role == "dialogue" then
             return
@@ -3617,6 +3868,7 @@ local function HandleCombatLog()
                     source = "LOG_FWD",
                     action = action,
                     evidence = subevent,
+                    pullType = sourceIsPet and "pet" or nil,
                 })
             elseif subevent == "SPELL_CAST_START" or subevent == "SPELL_CAST_SUCCESS"
                 or subevent == "SPELL_AURA_APPLIED" or subevent == "SPELL_AURA_APPLIED_DOSE" then
@@ -3624,7 +3876,9 @@ local function HandleCombatLog()
                     recentCastByDest[destGUID] = {
                         spell = spellName,
                         puller = puller,
+                        pullerGUID = pullerGUID,
                         at = GetTime(),
+                        isPet = sourceIsPet,
                     }
                 end
                 if subevent ~= "SPELL_CAST_START" then
@@ -3639,6 +3893,7 @@ local function HandleCombatLog()
                         spell = spellName or "未知技能",
                         npcId = npcId,
                         evidence = subevent,
+                        pullType = sourceIsPet and "pet" or nil,
                     }
                     pendingCasts[#pendingCasts + 1] = pending
                     if #pendingCasts > 80 then table.remove(pendingCasts, 1) end
@@ -3655,12 +3910,30 @@ local function HandleCombatLog()
     if sourceIsNPC and sourceIsHostile and destIsGroup and NPC_DAMAGE_EVENTS[subevent] then
         local boss, role = GetPullInfo(sourceGUID, sourceName)
         if not boss then boss = dynamicAddBoss[sourceGUID] end
-        local puller, pullerGUID = ResolveOwnerByGUID(destGUID, destName)
+        local recentCast = recentCastByDest[sourceGUID]
+        local castCausedCombat = recentCast and recentCast.puller
+            and GetTime() - (tonumber(recentCast.at) or 0) <= ACTION_LOOKUP_WINDOW
+        local noWalkPull = boss and (IsNoWalkPullBoss(boss, NpcIDFromGUID(sourceGUID), sourceName)
+            or observedNeutralBoss[sourceGUID])
+        if noWalkPull and not castCausedCombat then
+            -- 黄名（中立）BOSS 只能由技能/伤害事件开怪，不按“怪先动手=走近引怪”记录。
+            return
+        end
+        local puller, pullerGUID
         local action
-        if sourceName then
-            action = "被 " .. sourceName .. " 攻击（走近引怪）"
+        if castCausedCombat then
+            -- 玩家技能生效后，首领可能先打坦克；此时按最近的玩家施法归属，而不是首领当前目标。
+            puller = recentCast.puller
+            pullerGUID = recentCast.pullerGUID
+            action = "用 " .. (recentCast.spell or "未知技能") .. " 攻击了"
+            recentCastByDest[sourceGUID] = nil
         else
-            action = "被怪物攻击（走近引怪）"
+            puller, pullerGUID = ResolveOwnerByGUID(destGUID, destName)
+            if sourceName then
+                action = "被 " .. sourceName .. " 攻击（走近引怪）"
+            else
+                action = "被怪物攻击（走近引怪）"
+            end
         end
         ReportPull({
             guid = sourceGUID,
@@ -3670,9 +3943,10 @@ local function HandleCombatLog()
             role = boss and (role or "boss") or "trash",
             puller = puller,
             pullerGUID = pullerGUID,
-            source = "LOG_REV",
+            source = castCausedCombat and "LOG_CAST" or "LOG_REV",
             action = action,
             evidence = subevent,
+            pullType = castCausedCombat and recentCast.isPet and "pet" or nil,
         })
     end
 end
@@ -3851,6 +4125,42 @@ for index, tabDef in ipairs(tabDefs) do
     pages[index] = page
 end
 
+WhoAdd.LiteTabCount = #tabDefs
+
+-- Lite 专属扩展页：供 Lite 组件在加载时追加页签。
+function WhoAdd.AddLiteTab(text, builder)
+    local index = #tabDefs + 1
+    tabDefs[index] = { text = text }
+    local button = UI.Button(listFrame, text, 126, 32, "secondary")
+    if tabButtons[index - 1] then
+        button:SetPoint("LEFT", tabButtons[index - 1], "RIGHT", 6, 0)
+    else
+        button:SetPoint("TOPLEFT", 20, -79)
+    end
+    button:SetScript("OnClick", function() SelectTab(index) end)
+    tabButtons[index] = button
+
+    local underline = button:CreateTexture(nil, "OVERLAY")
+    underline:SetPoint("BOTTOM", 0, 2)
+    underline:SetWidth(18)
+    underline:SetHeight(2)
+    underline:SetTexture(UI.ROUNDED_TEXTURE)
+    underline:SetVertexColor(UI.colors.accent[1], UI.colors.accent[2], UI.colors.accent[3], 1)
+    UI.RegisterThemeRegion(underline, "accent", "vertex", 1)
+    underline:SetAlpha(0)
+    tabUnderlines[index] = underline
+
+    local page = CreateFrame("Frame", nil, listFrame)
+    page:SetPoint("TOPLEFT", 20, -122)
+    page:SetPoint("BOTTOMRIGHT", -20, 20)
+    page:Hide()
+    pages[index] = page
+
+    if builder then builder(page) end
+    WhoAdd.LiteTabCount = #tabDefs
+    return index
+end
+
 -- 记录页
 do
 local recordsPage = pages[1]
@@ -3896,6 +4206,7 @@ local function GetFilteredRecords()
                 record.npcClickerText or "", record.npcClickerChat or "",
                 table.concat(clues.drinking or {}, " "), table.concat(clues.eating or {}, " "),
                 table.concat(clues.rocketBoots or {}, " "),
+                record.countdownText or "",
             }, " "):lower()
             include = haystack:find(keyword, 1, true) ~= nil
         end
@@ -4310,6 +4621,8 @@ local function BuildRecordDetail(record)
         UI.hex.accent, UI.hex.text, record.typeLabel or "未知")
     lines[#lines + 1] = string.format("%s开怪类型|r  %s%s|r",
         UI.hex.accent, UI.hex.text, record.pullTypeLabel or PULL_TYPE_LABELS.walk)
+    lines[#lines + 1] = string.format("%s倒数状态|r  %s%s|r",
+        UI.hex.accent, UI.hex.text, record.countdownText or "未知")
     if record.bossName then
         lines[#lines + 1] = string.format("%s首领|r  %s%s|r    %s副本|r  %s%s|r",
             UI.hex.accent, UI.hex.text, record.bossName,
@@ -5298,6 +5611,9 @@ local templateSampleRecord = {
     sourceLabel = "战斗日志",
     npcID = 14988,
     distance = 18.6,
+    countdownActive = true,
+    countdownSeconds = 3.2,
+    countdownText = "倒数 3.2 秒（DBM）",
     snapshot = { players = {} },
 }
 for index = 1, 25 do templateSampleRecord.snapshot.players[index] = {} end
@@ -6719,7 +7035,11 @@ end
 
 -- 小地图按钮：使用 LibDBIcon-1.0
 if WA.IsModernClient then
-    function WhoAddLite_OnAddonCompartmentClick()
+    function WhoAddLite_OnAddonCompartmentClick(_, button)
+        if button == "RightButton" then
+            if WhoAdd.OpenSelfBuffReminderConfirm then WhoAdd.OpenSelfBuffReminderConfirm() end
+            return
+        end
         ToggleMainFrame()
     end
 
@@ -6728,6 +7048,7 @@ if WA.IsModernClient then
         GameTooltip:ClearLines()
         GameTooltip:AddLine("WhoAdd Lite", 1, 1, 1)
         GameTooltip:AddLine("左键：打开引怪记录", 1, .82, 0)
+        GameTooltip:AddLine("右键：补BUFF提醒", 1, .82, 0)
         GameTooltip:Show()
     end
 
@@ -6785,7 +7106,9 @@ function WhoAdd.SetupMinimapIcon()
         text = "WhoAdd Lite",
         icon = "Interface\\AddOns\\WhoAddLite\\Media\\WhoAddIcon",
         OnClick = function(_, button)
-            if button == "LeftButton" or not button then
+            if button == "RightButton" then
+                if WhoAdd.OpenSelfBuffReminderConfirm then WhoAdd.OpenSelfBuffReminderConfirm() end
+            elseif button == "LeftButton" or not button then
                 ToggleMainFrame()
             end
         end,
@@ -6824,7 +7147,11 @@ WhoAdd.Runtime = {
     DebugPrint = DebugPrint,
     GetGroupUnits = function() return groupUnits end,
     GetBossByName = function(name) return BOSS_BY_NAME[name] end,
-    EnsureCombatStarted = function() combatStartedAt = combatStartedAt or GetTime() end,
+    EnsureCombatStarted = function()
+        if combatStartedAt then return end
+        combatStartedAt = GetTime()
+        if WhoAdd.PullCountdown then WhoAdd.PullCountdown.CaptureCombatStart() end
+    end,
     AllowCurrentCombatReport = function() suppressCurrentCombat = false end,
     SaveSettings = SaveSettings,
 }
@@ -6841,6 +7168,10 @@ end
 
 WhoAdd:SetScript("OnUpdate", function(_, elapsed)
     local now = GetTime()
+    if WhoAdd.PullCountdown and now >= (WhoAdd.nextPullCountdownPoll or 0) then
+        WhoAdd.nextPullCountdownPoll = now + 0.2
+        WhoAdd.PullCountdown.Tick()
+    end
     if now >= nextHistoryPruneAt then
         nextHistoryPruneAt = now + 60
         PruneExpiredHistory()
@@ -6859,6 +7190,10 @@ WhoAdd:SetScript("OnUpdate", function(_, elapsed)
 end)
 
 WhoAdd:SetScript("OnEvent", function(_, event, ...)
+    if event == "START_PLAYER_COUNTDOWN" or event == "CANCEL_PLAYER_COUNTDOWN" then
+        if WhoAdd.PullCountdown then WhoAdd.PullCountdown.OnEvent(event, ...) end
+        return
+    end
     if event == "PLAYER_LOGIN" then
         local ok, err = pcall(WhoAdd.SetupMinimapIcon)
         if not ok then
@@ -6920,6 +7255,7 @@ WhoAdd:SetScript("OnEvent", function(_, event, ...)
     if event == "PLAYER_REGEN_DISABLED" then
         resetGeneration = resetGeneration + 1
         combatStartedAt = combatStartedAt or GetTime()
+        if WhoAdd.PullCountdown then WhoAdd.PullCountdown.CaptureCombatStart() end
         BuildRosterCache()
         BuildPetMap()
         WhoAdd.StartYoggPrisonWatcher()
@@ -7163,6 +7499,10 @@ SlashCmdList["WHOADD"] = function(message)
         elseif command == "reset" then ClearRecords()
         elseif command == "settings" or command == "config" then LiteOpenTab(2)
         elseif command == "bosses" or command == "data" then LiteOpenTab(3)
+        elseif command == "buff" or command == "bufflite" then
+            if WhoAdd.LiteTabIds and WhoAdd.LiteTabIds.buff then LiteOpenTab(WhoAdd.LiteTabIds.buff) end
+        elseif command == "marks" or command == "marklock" then
+            if WhoAdd.LiteTabIds and WhoAdd.LiteTabIds.marklock then LiteOpenTab(WhoAdd.LiteTabIds.marklock) end
         elseif command == "all" then SetReportMode("all")
         elseif command == "boss" then SetReportMode("boss")
         elseif command == "none" then SetReportMode("none")
@@ -7192,7 +7532,7 @@ SlashCmdList["WHOADD"] = function(message)
             SaveSettings(true)
             print("|cff66ccff[WhoAdd Lite]|r 调试输出：" .. (debugEnabled and "开启" or "关闭"))
         else
-            print("|cff66ccff[WhoAdd Lite]|r 指令：/wadd | close | reset | settings | bosses | all | boss | none | save | scale | test | debug")
+            print("|cff66ccff[WhoAdd Lite]|r 指令：/wadd | close | reset | settings | bosses | buff | marks | all | boss | none | save | scale | test | debug")
         end
     end)
     if not ok then print("|cffff4444[WhoAdd Lite]|r 指令执行失败：" .. tostring(err)) end

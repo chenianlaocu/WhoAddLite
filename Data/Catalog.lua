@@ -45,6 +45,18 @@ WA.Catalog = {
         ["XT-002拆解者"] = true,
     },
 
+    -- 黄名（中立）首领：不会因走近而进入战斗（不会 proximity aggro），
+    -- 因此不能以“目标锁定 / 怪物先动手”判定开怪，只能由技能/伤害事件（战斗日志）开怪。
+    noWalkPullBossIds = {
+        [16151] = true, -- 午夜（卡拉赞：猎手阿图门）
+        [16152] = true, -- 猎手阿图门（卡拉赞）
+    },
+
+    noWalkPullBossNames = {
+        ["午夜"] = true,
+        ["猎手阿图门"] = true,
+    },
+
     npcDamageEvents = {
         SWING_DAMAGE          = true,
         SWING_MISSED          = true,
