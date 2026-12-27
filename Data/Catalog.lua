@@ -11,11 +11,87 @@ WA.Catalog = {
         [14325] = true,
         [53338] = true,
         [1284419] = true,  -- 袋里藏沙
+
+        -- 受击反伤/被动触发伤害（WotLK 法术库核对）：这些法术只在受到攻击后触发，
+        -- 不能作为玩家主动开怪的证据。
+        [34913] = true, [43043] = true, [43044] = true, -- 熔岩护甲（伤害触发）
+        [30482] = true, [43045] = true, [43046] = true, -- 熔岩护甲（自身增益）
+        [324] = true, [325] = true, [905] = true, [945] = true, [8134] = true,
+        [10431] = true, [10432] = true, [25469] = true, [25472] = true,
+        [26364] = true, [26365] = true, [26366] = true, [26367] = true,
+        [26369] = true, [26370] = true, [26371] = true, [26372] = true,
+        [49278] = true, [49279] = true, [49280] = true, [49281] = true, -- 闪电之盾
+        [467] = true, [782] = true, [1075] = true, [8914] = true, [9756] = true,
+        [9910] = true, [16877] = true, [20886] = true, [20887] = true,
+        [20888] = true, [20889] = true, [21335] = true, [21337] = true,
+        [25777] = true, [26992] = true, [33907] = true, [43420] = true,
+        [50412] = true, [53307] = true, -- 荆棘术
+        [7294] = true, [8990] = true, [10298] = true, [10299] = true,
+        [10300] = true, [10301] = true, [13008] = true, [27150] = true,
+        [54043] = true, -- 惩戒光环
+        [20927] = true, [20928] = true, [27179] = true, [31904] = true,
+        [48951] = true, [48952] = true, -- 神圣之盾
+        [7216] = true, [9782] = true, [12782] = true, [16624] = true,
+        [29455] = true, [56355] = true, -- 盾牌尖刺
+        [32861] = true, [38379] = true, -- 暗影守卫
+        [35159] = true, [59653] = true, -- 反射伤害护盾 / 伤害护盾
+
+        -- 非战斗玩具 / 食物与筵席布置：只影响自己、队友或地面物体，不作为攻击开怪证据。
+        [17512] = true, [18400] = true, -- Piccolo of the Flaming Fire
+        [54039] = true, [61031] = true, [61551] = true, -- Haunted Memento / Toy Train Set
+        [62973] = true, -- Foam Sword Attack
+        [27573] = true, [27575] = true, [45094] = true, [45102] = true, [45123] = true, -- 野餐
+        [45554] = true, [57301] = true, [57337] = true, [57397] = true, [57426] = true, -- 大餐 / 鱼宴
+        [58465] = true, [58474] = true, [66476] = true, [66477] = true, -- 巨型 / 小型 / 丰饶筵席
+        [25677] = true, [25686] = true, [25687] = true, [42447] = true, [46661] = true, [49404] = true, [56753] = true, -- 雪球
+        [45129] = true, [65349] = true, [65351] = true, [65357] = true, -- 纸飞机
     },
 
+    -- 同时按本地化名与英文名兜底，覆盖不同等级和不同客户端语言。
     nonEngagingSpellNames = {
         ["猎人印记"] = true,
         ["袋里藏沙"] = true,
+        ["熔岩护甲"] = true,
+        ["Molten Armor"] = true,
+        ["闪电之盾"] = true,
+        ["Lightning Shield"] = true,
+        ["荆棘术"] = true,
+        ["Thorns"] = true,
+        ["惩戒光环"] = true,
+        ["Retribution Aura"] = true,
+        ["神圣之盾"] = true,
+        ["Holy Shield"] = true,
+        ["火焰之盾"] = true,
+        ["Fire Shield"] = true,
+        ["暗影守卫"] = true,
+        ["Shadowguard"] = true,
+        ["盾牌尖刺"] = true,
+        ["Shield Spike"] = true,
+        ["Iron Shield Spike"] = true,
+        ["Mithril Shield Spike"] = true,
+        ["Thorium Shield Spike"] = true,
+        ["Felsteel Shield Spike"] = true,
+        ["Titanium Shield Spike"] = true,
+        ["Reflective Damage Shield"] = true,
+        ["Damage Shield"] = true,
+        ["Piccolo of the Flaming Fire"] = true,
+        ["Haunted Memento"] = true,
+        ["Toy Train Set"] = true,
+        ["Foam Sword Attack"] = true,
+        ["Romantic Picnic"] = true,
+        ["Fish Feast"] = true,
+        ["Great Feast"] = true,
+        ["Gigantic Feast"] = true,
+        ["Small Feast"] = true,
+        ["Bountiful Feast"] = true,
+        ["Snowball"] = true,
+        ["Paper Zeppelin"] = true,
+        ["雪球"] = true,
+        ["鱼肉筵席"] = true,
+        ["丰盛筵席"] = true,
+        ["巨型筵席"] = true,
+        ["小型筵席"] = true,
+        ["丰饶筵席"] = true,
     },
 
     ignoredAddNpcs = {
@@ -66,8 +142,6 @@ WA.Catalog = {
         SPELL_MISSED          = true,
         SPELL_PERIODIC_DAMAGE = true,
         SPELL_PERIODIC_MISSED = true,
-        DAMAGE_SHIELD         = true,
-        DAMAGE_SPLIT          = true,
     },
 
     tocDialogueBossNames = {

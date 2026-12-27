@@ -49,10 +49,13 @@ local function GetRoster()
     local roster = {}
     if IsInRaid() then
         for i = 1, GetNumGroupMembers() do
-            local name, rank, _, _, _, class = GetRaidRosterInfo(i)
+            local name, rank, subgroup, level, classLocal, class, zone, online, isDead, raidRole, isML, combatRole =
+                GetRaidRosterInfo(i)
             if name then
+                local role = UnitGroupRolesAssigned and UnitGroupRolesAssigned("raid" .. i) or ""
+                if (role == "" or role == "NONE") and combatRole then role = combatRole end
                 roster[#roster + 1] = { name = name, class = class, rank = rank or 0, unit = "raid" .. i,
-                    role = UnitGroupRolesAssigned and UnitGroupRolesAssigned("raid" .. i) or "" }
+                    role = role, raidRole = raidRole, combatRole = combatRole }
             end
         end
     elseif IsInGroup() then
@@ -61,8 +64,9 @@ local function GetRoster()
             local name = UnitName(unit)
             if name then
                 local _, class = UnitClass(unit)
+                local role = UnitGroupRolesAssigned and UnitGroupRolesAssigned(unit) or ""
                 roster[#roster + 1] = { name = name, class = class, rank = 0, unit = unit,
-                    role = UnitGroupRolesAssigned and UnitGroupRolesAssigned(unit) or "" }
+                    role = role, combatRole = role }
             end
         end
     else
@@ -131,15 +135,31 @@ function MarkLock.SetActive(active)
     print(DB().active and "|cff00ff00[WhoAdd Lite]|r 已启用标记锁定！" or "|cffff0000[WhoAdd Lite]|r 已停用标记锁定！")
 end
 
-local TANK_CLASS_ORDER = { "DEATHKNIGHT", "WARRIOR", "DRUID", "PALADIN", "MONK" }
+local TANK_CLASS = { DEATHKNIGHT = true, WARRIOR = true, DRUID = true, PALADIN = true, MONK = true }
+
+local function IsMainAssistMember(member)
+    if member and member.raidRole == "MAINASSIST" then return true end
+    if not (GetPartyAssignment and member and member.unit) then return false end
+    local ok, value = pcall(GetPartyAssignment, "MAINASSIST", member.unit)
+    return ok and value and true or false
+end
 
 local function IsTankMember(member)
     local buff = WhoAdd.BuffLite
-    if buff and buff.IsTankMember then
-        local ok, result = pcall(buff.IsTankMember, member)
-        if ok then return result and true or false end
+    local spec = buff and buff.TalentSpecOf and buff.TalentSpecOf(member) or nil
+    if spec then
+        if buff.IsTankMember then
+            local ok, result = pcall(buff.IsTankMember, member)
+            if ok and result then return true end
+        end
+        if member.class == "DRUID" and spec == 2 then
+            return member.combatRole == "TANK" or member.role == "TANK"
+        end
+        return false
     end
-    if member.role == "TANK" then return true end
+    if member.raidRole == "MAINTANK" or member.combatRole == "TANK" or member.role == "TANK" then
+        return true
+    end
     if GetPartyAssignment and member.unit then
         local ok, value = pcall(GetPartyAssignment, "MAINTANK", member.unit)
         if ok and value then return true end
@@ -147,17 +167,19 @@ local function IsTankMember(member)
     return false
 end
 
-function MarkLock.AutoAssign()
-    local roster = GetRoster()
-    -- 原版一键安排只安排坦克：按职业顺序（死骑/战士/德鲁伊/圣骑士/武僧）挑出坦克职业中的坦。
+local function GetAutoTanks()
     local tanks = {}
-    for _, class in ipairs(TANK_CLASS_ORDER) do
-        for _, member in ipairs(roster) do
-            if member.class == class and IsTankMember(member) then
-                tanks[#tanks + 1] = member
-            end
+    -- 完整版：按团队名单原顺序筛选坦克职业中的坦克，并排除主助理。
+    for _, member in ipairs(GetRoster()) do
+        if TANK_CLASS[member.class] and not IsMainAssistMember(member) and IsTankMember(member) then
+            tanks[#tanks + 1] = member
         end
     end
+    return tanks
+end
+
+function MarkLock.AutoAssign()
+    local tanks = GetAutoTanks()
     local db = DB()
     db.slots = {}
     local plan = PLANS[db.order] or PLANS[1]
@@ -171,6 +193,7 @@ function MarkLock.AutoAssign()
         end
     end
     Persist()
+    if db.active then ApplyMarks() end
 end
 
 function MarkLock.Clear()
@@ -231,7 +254,24 @@ function MarkLock.BuildPage(page)
         return b
     end
     MarkLock.toggleButton = Tool("启用", 72, "primary", function() MarkLock.SetActive(not DB().active) end)
-    Tool("一键安排", 82, "secondary", function() MarkLock.AutoAssign() end)
+    local autoButton = Tool("一键安排", 82, "secondary", function() MarkLock.AutoAssign() end)
+    MarkLock.autoButton = autoButton
+    autoButton:HookScript("OnEnter", function(self)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:ClearLines()
+        GameTooltip:AddLine("一键安排", 1, 1, 1)
+        local plan = PLANS[DB().order] or PLANS[1]
+        GameTooltip:AddLine("把所有坦克依次安排为：" .. table.concat(plan, " → "), 1, 0.82, 0, true)
+        for _, member in ipairs(GetAutoTanks()) do
+            local color = RAID_CLASS_COLORS and RAID_CLASS_COLORS[member.class]
+            GameTooltip:AddLine(member.name or "", color and color.r or 1, color and color.g or 1, color and color.b or 1)
+        end
+        GameTooltip:Show()
+    end)
+    autoButton:HookScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
     MarkLock.orderButton = Tool("标记顺序 1/" .. #PLANS, 110, "secondary", function() MarkLock.SwitchOrder() end)
     Tool("重置", 60, "secondary", function() MarkLock.Clear() end)
 

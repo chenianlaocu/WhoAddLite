@@ -60,4 +60,4 @@ WhoAdd Lite 是一个面向 WoW 时光服 `_classic_titan_` 的开怪记录与�
 
 本项目采用 [BSD 3-Clause License](LICENSE)。
 
-版本：`5.1.0-distribution`
+版本：`5.1.1-distribution`

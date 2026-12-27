@@ -6,7 +6,7 @@ local WA = select(2, ...)
 WA.addonName = ...
 
 local WhoAdd = CreateFrame("Frame")
-local WhoAddVersion = "5.1.0-distribution"
+local WhoAddVersion = "5.1.1-distribution"
 _G.WhoAddLiteVersion = WhoAddVersion
 
 pcall(WhoAdd.RegisterEvent, WhoAdd, "ADDON_LOADED")
@@ -123,8 +123,6 @@ local ATTACK_EVENTS = {
     RANGE_DAMAGE            = true,
     SPELL_DAMAGE            = true,
     SPELL_PERIODIC_DAMAGE   = true,
-    DAMAGE_SHIELD           = true,
-    DAMAGE_SPLIT            = true,
 }
 
 local NON_ENGAGING_SPELL_IDS = WA.Catalog.nonEngagingSpellIds or {}
@@ -574,6 +572,16 @@ local function SanitizeStoredRecord(record)
             or (action:find("被", 1, true) and action:find("走近引怪", 1, true)) then
             return nil
         end
+    end
+    local actionText = tostring(record.action or "")
+    local evidence = tostring(record.evidence or "")
+    if evidence == "DAMAGE_SHIELD" or evidence == "DAMAGE_SPLIT"
+        or actionText:find("熔岩护甲", 1, true)
+        or actionText:find("闪电之盾", 1, true)
+        or actionText:find("荆棘术", 1, true)
+        or actionText:find("惩戒光环", 1, true) then
+        -- 受击反伤/分摊伤害不能作为主动开怪记录，清理旧版本产生的错误记录。
+        return nil
     end
     record.boss = nil
     record.id = tonumber(record.id) or 0
@@ -2735,6 +2743,7 @@ end
 
 function UI.EditBox(parent, name, width, height, multiline)
     local edit = CreateFrame("EditBox", name, parent)
+    edit:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
     edit._focused = false
     edit:SetSize(width or 220, height or 32)
     edit:SetAutoFocus(false)
@@ -4172,6 +4181,7 @@ recordsHint:SetPoint("TOPLEFT", 2, -4)
 local recordBossOnly = false
 local recordPullerFilter = ""
 local recordTypeFilter = ""
+local recordCountdownFilter = ""
 local recordBossFilter = ""
 local recordSearch = ""
 local recordSearchBox
@@ -4188,6 +4198,18 @@ local function GetFilteredRecords()
         if include and recordPullerFilter ~= "" and record.puller ~= recordPullerFilter then include = false end
         if include and recordTypeFilter ~= ""
             and (record.pullTypeLabel or PULL_TYPE_LABELS.walk) ~= recordTypeFilter then include = false end
+        if include and recordCountdownFilter ~= "" then
+            local countdown = record.countdown
+            local countdownActive = type(countdown) == "table" and countdown.active == true
+            local countdownSeconds = countdownActive and (tonumber(countdown.seconds) or 0) or nil
+            local countdownEnded = countdownActive and countdownSeconds <= 0
+            if recordCountdownFilter == "ended" and not countdownEnded then include = false end
+            if recordCountdownFilter == "exclude_under3" and countdownActive
+                and countdownSeconds < 3 then
+                include = false
+            end
+            if recordCountdownFilter == "not_ended" and countdownEnded then include = false end
+        end
         if include and recordBossFilter ~= "" then
             local bossName = record.bossName or ""
             if recordBossFilter == "__none" then
@@ -4201,7 +4223,7 @@ local function GetFilteredRecords()
             local clues = snap.clues or {}
             local haystack = table.concat({
                 record.puller or "", record.mobDisplayName or record.mobName or "",
-                record.triggerMobName or "", record.bossName or "",
+                record.triggerMobName or "", record.bossName or "", record.countdownText or "",
                 record.pullTypeLabel or PULL_TYPE_LABELS.walk or "",
                 record.npcClickerText or "", record.npcClickerChat or "",
                 table.concat(clues.drinking or {}, " "), table.concat(clues.eating or {}, " "),
@@ -4222,6 +4244,7 @@ local function ResetRecordFilters()
     end
     recordPullerFilter = ""
     recordTypeFilter = ""
+    recordCountdownFilter = ""
     recordBossFilter = ""
     if recordSearchBox then
         recordSearchBox._suppress = true
@@ -4357,6 +4380,7 @@ do
 
     local filterMenuOptions, filterMenuRawOptions = {}, {}
     local filterMenuKind, filterMenuTrigger, filterMenuOffset = nil, nil, 0
+    local filterMenuWidth = 106
     local filterMenuButtons = {}
     local filterMenuPrev, filterMenuNext
     local RefreshFilterMenu
@@ -4371,6 +4395,7 @@ do
             if not item then return end
             if filterMenuKind == "puller" then recordPullerFilter = item.value
             elseif filterMenuKind == "type" then recordTypeFilter = item.value
+            elseif filterMenuKind == "countdown" then recordCountdownFilter = item.value
             else recordBossFilter = item.value end
             currentRecordPage = 1
             selectedRecord = nil
@@ -4389,6 +4414,7 @@ do
         for index = 1, 7 do
             local button = filterMenuButtons[index]
             local item = index <= visible and filterMenuOptions[filterMenuOffset + index] or nil
+            button:SetWidth(filterMenuWidth - 8)
             if item then
                 button:SetText(item.label)
                 button:ClearAllPoints()
@@ -4400,7 +4426,7 @@ do
         end
         local more = total > 7
         local height = 8 + 27 + math.max(visible, 1) * 26 + (more and 26 or 0)
-        filterMenu:SetSize(106, height)
+        filterMenu:SetSize(filterMenuWidth, height)
         if more then
             filterMenuPrev:ClearAllPoints(); filterMenuPrev:SetPoint("BOTTOMLEFT", 5, 4)
             filterMenuNext:ClearAllPoints(); filterMenuNext:SetPoint("BOTTOMRIGHT", -5, 4)
@@ -4444,6 +4470,14 @@ do
     end)
 
     local function BuildFilterOptions(kind)
+        if kind == "countdown" then
+            return {
+                { value = "", label = "全部" },
+                { value = "ended", label = "倒数结束" },
+                { value = "exclude_under3", label = "倒数<3秒不显示" },
+                { value = "not_ended", label = "非倒数结束" },
+            }
+        end
         local options = { { value = "", label = "全部" } }
         local values, seen = {}, {}
         if kind == "type" then
@@ -4478,6 +4512,8 @@ do
             filterMenu:Hide(); filterMenuShade:Hide(); return
         end
         filterMenuKind, filterMenuTrigger, filterMenuOffset = kind, button, 0
+        filterMenuWidth = kind == "countdown" and 132 or 106
+        filterMenuSearch:SetWidth(filterMenuWidth - 8)
         filterMenuRawOptions = BuildFilterOptions(kind)
         filterMenuOptions = filterMenuRawOptions
         filterMenuSearch._suppress = true
@@ -4496,10 +4532,11 @@ do
         { key = "puller", label = "开怪者", x = 12 },
         { key = "type", label = "类型", x = 114 },
         { key = "boss", label = "首领", x = 216 },
+        { key = "countdown", label = "倒数", x = 108, y = -76, width = 126 },
     }
     for _, def in ipairs(filterDefs) do
-        local button = UI.Button(listCard, "", 98, 24, "secondary")
-        button:SetPoint("TOPLEFT", def.x, -106)
+        local button = UI.Button(listCard, "", def.width or 98, 24, "secondary")
+        button:SetPoint("TOPLEFT", def.x, def.y or -106)
         button:SetScript("OnClick", function() OpenFilterMenu(def.key, button) end)
         recordFilterButtons[def.key] = { button = button, label = def.label }
     end
@@ -4518,6 +4555,13 @@ do
         end
         if recordFilterButtons.boss then
             recordFilterButtons.boss.button:SetText(text("首领", recordBossFilter))
+        end
+        if recordFilterButtons.countdown then
+            local countdownText = "倒数:全部"
+            if recordCountdownFilter == "ended" then countdownText = "倒数:结束"
+            elseif recordCountdownFilter == "exclude_under3" then countdownText = "倒数:隐藏<3秒"
+            elseif recordCountdownFilter == "not_ended" then countdownText = "倒数:非结束" end
+            recordFilterButtons.countdown.button:SetText(countdownText)
         end
     end
     UpdateRecordFilterButtons()
@@ -5993,6 +6037,28 @@ local distanceCheck = CreateSettingCheck(settingsLeftCard, "通报中附加与�
 end)
 distanceCheck:SetChecked(settings.includeDistance)
 
+local UPDATE_RELEASE_URL = "https://github.com/chenianlaocu/WhoAddLite/releases"
+local checkUpdateTitle = UI.Label(settingsLeftCard, "检查更新（GitHub Releases）", "GameFontNormalSmall", UI.colors.accent)
+checkUpdateTitle:SetPoint("TOPLEFT", 16, -368)
+local checkUpdateBox = UI.EditBox(settingsLeftCard, "WhoAddUpdateLink", 448, 28, false)
+checkUpdateBox:SetPoint("TOPLEFT", 16, -388)
+checkUpdateBox:SetMaxLetters(200)
+checkUpdateBox:SetText(UPDATE_RELEASE_URL)
+checkUpdateBox:SetCursorPosition(0)
+checkUpdateBox:SetScript("OnTextChanged", function(self)
+    if self:GetText() == UPDATE_RELEASE_URL or self._resettingUpdateLink then return end
+    self._resettingUpdateLink = true
+    self:SetText(UPDATE_RELEASE_URL)
+    self:SetCursorPosition(0)
+    self._resettingUpdateLink = false
+end)
+checkUpdateBox:HookScript("OnEditFocusGained", function(self)
+    if self.HighlightText then self:HighlightText() end
+end)
+checkUpdateBox:SetScript("OnEscapePressed", function(self)
+    self:ClearFocus()
+end)
+
 do
     local rightTitle = UI.Label(settingsRightCard, "提醒方式", "GameFontNormalLarge", UI.colors.accent)
     rightTitle:SetPoint("TOPLEFT", 16, -14)
@@ -7255,6 +7321,15 @@ WhoAdd:SetScript("OnEvent", function(_, event, ...)
     if event == "PLAYER_REGEN_DISABLED" then
         resetGeneration = resetGeneration + 1
         combatStartedAt = combatStartedAt or GetTime()
+        if not WhoAdd.firstCombatPlayer then
+            local playerName = UnitName("player")
+            if playerName then
+                WhoAdd.firstCombatPlayer = playerName
+                WhoAdd.firstCombatGUID = UnitGUID and UnitGUID("player") or nil
+                WhoAdd.firstCombatUnit = "player"
+                WhoAdd.firstCombatAt = GetTime()
+            end
+        end
         if WhoAdd.PullCountdown then WhoAdd.PullCountdown.CaptureCombatStart() end
         BuildRosterCache()
         BuildPetMap()
@@ -7323,28 +7398,51 @@ WhoAdd:SetScript("OnEvent", function(_, event, ...)
             bossEngagedAt = nil
         end
         initialAddReports = 0
-        if registeredBoss and registeredBoss.name == "尤格-萨隆"
+        local firstCombatPlayer = WhoAdd.firstCombatPlayer
+        local firstCombatGUID = WhoAdd.firstCombatGUID
+        local firstCombatUnit = WhoAdd.firstCombatUnit
+        local firstCombatAt = WhoAdd.firstCombatAt
+        if firstCombatPlayer and firstCombatAt and GetTime() - firstCombatAt <= 3
+            and registeredBoss
             and (not reportedBossKey or not reportedMobs[reportedBossKey]) then
-            local firstCombatPlayer = WhoAdd.firstCombatPlayer
-            local firstCombatGUID = WhoAdd.firstCombatGUID
-            local firstCombatUnit = WhoAdd.firstCombatUnit
-            local firstCombatAt = WhoAdd.firstCombatAt
-            if firstCombatPlayer and firstCombatAt and GetTime() - firstCombatAt <= 3 then
-                local bossGUID, bossUnit = FindEncounterBossUnit()
+            local bossGUID, bossUnit = FindEncounterBossUnit()
+            local canUseFirstCombat = true
+            if IsNoWalkPullBoss(registeredBoss, nil, registeredBoss.name) then
+                -- 黄名首领只能由技能/伤害开怪，不能拿“先进入战斗”硬套走近引怪。
+                local cast = bossGUID and recentCastByDest[bossGUID] or nil
+                canUseFirstCombat = cast and cast.puller
+                    and GetTime() - (tonumber(cast.at) or 0) <= ACTION_LOOKUP_WINDOW
+            end
+            if canUseFirstCombat then
                 if not bossGUID and firstCombatUnit and UnitExists(firstCombatUnit) then
                     local targetUnit = UnitTargetToken(firstCombatUnit)
                     if UnitExists(targetUnit) then
                         local targetGUID = UnitGUID(targetUnit)
                         local _, targetRole = GetPullInfo(targetGUID, UnitName(targetUnit))
-                        if targetRole == "add" then
+                        if targetRole == "boss" or targetRole == "add" then
                             bossGUID = targetGUID
                             bossUnit = targetUnit
                         end
                     end
                 end
                 if not bossGUID then
-                    bossGUID = "Encounter-" .. tostring(encounterId or encounterName or "Yogg")
+                    bossGUID = "Encounter-" .. tostring(encounterId or encounterName or "Boss")
                         .. "-" .. tostring(math.floor(time()))
+                end
+                local puller = firstCombatPlayer
+                local pullerGUID = firstCombatGUID
+                local action = "首先进入战斗"
+                local evidence = "MRT_STYLE_FIRST_COMBAT"
+                if bossGUID and not bossGUID:find("^Encounter%-") then
+                    local cast = recentCastByDest[bossGUID]
+                    if cast and cast.puller and GetTime() - (tonumber(cast.at) or 0) <= ACTION_LOOKUP_WINDOW
+                        and firstCombatAt and cast.at and cast.at + 0.05 < firstCombatAt then
+                        puller = cast.puller
+                        pullerGUID = cast.pullerGUID or pullerGUID
+                        action = "用 " .. (cast.spell or "未知技能") .. " 攻击了"
+                        evidence = "LOG_CAST"
+                        recentCastByDest[bossGUID] = nil
+                    end
                 end
                 ReportPull({
                     guid = bossGUID,
@@ -7352,11 +7450,11 @@ WhoAdd:SetScript("OnEvent", function(_, event, ...)
                     unit = bossUnit,
                     boss = registeredBoss,
                     role = "boss",
-                    puller = firstCombatPlayer,
-                    pullerGUID = firstCombatGUID,
+                    puller = puller,
+                    pullerGUID = pullerGUID,
                     source = "ENCOUNTER",
-                    action = "首先进入战斗",
-                    evidence = "MRT_STYLE_FIRST_COMBAT",
+                    action = action,
+                    evidence = evidence,
                     snapshot = CaptureSnapshot(bossGUID, encounterName or registeredBoss.name, bossUnit),
                 })
                 WhoAdd.firstCombatPlayer = nil
@@ -7415,7 +7513,7 @@ WhoAdd:SetScript("OnEvent", function(_, event, ...)
         local unit = ...
         local yogg = WhoAdd.YoggPrison
         if yogg and yogg.ObserveUnit then yogg.ObserveUnit(unit) end
-        if not combatStartedAt and not WhoAdd.firstCombatPlayer
+        if not WhoAdd.firstCombatPlayer
             and unit and UnitAffectingCombat(unit) then
             local isGroupUnit = unit == "player"
                 or (unit:match("^raid%d+$") ~= nil)

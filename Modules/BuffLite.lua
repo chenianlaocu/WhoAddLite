@@ -18,7 +18,7 @@ local BUFF_DEFS = {
     { id = 48470, ids = { 48470, 48469 }, label = "爪子", classes = { "DRUID" }, monitor = true, monitorPet = true },
     { id = 43002, ids = { 43002, 42995, 61024, 61316 }, label = "智力", classes = { "MAGE" }, monitor = true, monitorFilter = "mana" },
     { id = 58659, ids = { 58659 }, label = "桌子", classes = { "MAGE" } },
-    { id = 43015, ids = { 43015 }, auraIds = { 57399 }, label = "鱼肉筵席", item = true, monitor = true, noBroadcast = true, noWhisper = true },
+    { id = 43015, ids = { 57426 }, auraIds = { 57399 }, label = "鱼肉筵席", isItem = true, monitor = true, noBroadcast = true, noWhisper = true },
 }
 local BUFF_BY_ID = {}
 for index, def in ipairs(BUFF_DEFS) do
@@ -36,10 +36,10 @@ end
 
 -- 原版特有的额外监控项（不可分配、只在监控窗显示）
 local EXTRA_MONITORS = {
-    { key = "flask", label = "合剂", id = 53755,
+    { key = "flask", label = "合剂", shortName = "合剂", id = 53755,
       ids = { 53755, 53758, 53760, 54212, 53752, 62380, 60347, 17627 },
       monitor = true, noBroadcast = true, noWhisper = true, countMode = "all" },
-    { key = "burst_potion", label = "吃药", id = 53908,
+    { key = "burst_potion", label = "爆发药水", shortName = "爆发药水", id = 53908,
       ids = { 28714, 53908, 53909, 53762, 1282971 },
       monitor = true, noBroadcast = true, noWhisper = true, countMode = "burstPotion" },
     { key = "focus_magic", label = "专注", id = 54646, ids = { 54646 },
@@ -138,6 +138,18 @@ local TALENT_NAMES = {
     WARLOCK = { "痛苦", "恶魔学识", "毁灭" },
     DRUID = { "平衡", "野性", "恢复" },
     MONK = { "酒仙", "织雾", "踏风" },
+}
+local TALENT_ICON = {
+    WARRIOR = { "Interface\\Icons\\ability_warrior_savageblow", "Interface\\Icons\\ability_warrior_innerrage", "Interface\\Icons\\ability_warrior_defensivestance" },
+    PALADIN = { "Interface\\Icons\\Spell_Holy_HolyBolt", "Interface\\Icons\\Spell_Holy_DevotionAura", "Interface\\Icons\\Spell_Holy_AuraOfLight", "Interface\\Icons\\Spell_Holy_AuraOfLight" },
+    HUNTER = { "Interface\\Icons\\Ability_Hunter_BeastTaming", "Interface\\Icons\\Ability_Marksmanship", "Interface\\Icons\\Ability_Hunter_SwiftStrike" },
+    ROGUE = { "Interface\\Icons\\ability_rogue_eviscerate", "Interface\\Icons\\ability_backstab", "Interface\\Icons\\ability_stealth" },
+    PRIEST = { "Interface\\Icons\\Spell_Holy_WordFortitude", "Interface\\Icons\\Spell_Holy_GuardianSpirit", "Interface\\Icons\\Spell_Shadow_ShadowWordPain" },
+    DEATHKNIGHT = { "Interface\\Icons\\Spell_Deathknight_BloodPresence", "Interface\\Icons\\Spell_Deathknight_FrostPresence", "Interface\\Icons\\Spell_Deathknight_UnholyPresence", "Interface\\Icons\\inv_sword_07" },
+    SHAMAN = { "Interface\\Icons\\Spell_Nature_Lightning", "Interface\\Icons\\Spell_Nature_LightningShield", "Interface\\Icons\\Spell_Nature_HealingWaveGreater" },
+    MAGE = { "Interface\\Icons\\inv_misc_rune_03", "Interface\\Icons\\Spell_Fire_FireBolt02", "Interface\\Icons\\Spell_Frost_FrostBolt02" },
+    WARLOCK = { "Interface\\Icons\\Spell_Shadow_DeathCoil", "Interface\\Icons\\Spell_Shadow_Metamorphosis", "Interface\\Icons\\Spell_Shadow_RainOfFire" },
+    DRUID = { "Interface\\Icons\\Spell_Nature_StarFall", "Interface\\Icons\\Ability_Racial_BearForm", "Interface\\Icons\\Spell_Nature_HealingTouch" },
 }
 
 local function GetSpecName(classFile, spec)
@@ -286,6 +298,7 @@ function BuffLite.GetRoster()
             if name then
                 roster[#roster + 1] = {
                     name = name, class = class, rank = rank or 0,
+                    subgroup = subgroup or 1,
                     unit = "raid" .. i, role = UnitGroupRolesAssigned("raid" .. i),
                     guid = UnitGUID and UnitGUID("raid" .. i) or nil,
                 }
@@ -298,7 +311,7 @@ function BuffLite.GetRoster()
             if name then
                 local _, class = UnitClass(unit)
                 roster[#roster + 1] = {
-                    name = name, class = class, rank = 0,
+                    name = name, class = class, rank = 0, subgroup = 1,
                     unit = unit, role = UnitGroupRolesAssigned(unit),
                     guid = UnitGUID and UnitGUID(unit) or nil,
                 }
@@ -308,7 +321,7 @@ function BuffLite.GetRoster()
         local name = UnitName("player")
         local _, class = UnitClass("player")
         if name then
-            roster[1] = { name = name, class = class, rank = 0, unit = "player", role = "NONE",
+            roster[1] = { name = name, class = class, rank = 0, subgroup = 1, unit = "player", role = "NONE",
                 guid = UnitGUID and UnitGUID("player") or nil }
         end
     end
@@ -905,6 +918,18 @@ local function GetFocusMagicCasters(roster)
     return set
 end
 
+local BURST_POTION_RESET_DELAY = 60 * 2
+local burstPotionUsed = {}
+local burstPotionActive = false
+local burstPotionResetPending = false
+local burstPotionResetGeneration = 0
+
+local function GetBurstPotionDef()
+    for _, def in ipairs(ALL_MONITOR_DEFS) do
+        if def.key == "burst_potion" then return def end
+    end
+end
+
 local function RefreshBuffMonitor()
     if not monitorFrame then return end
     if not (monitorWanted and IsInRaid()) then
@@ -920,6 +945,7 @@ local function RefreshBuffMonitor()
         if row then
             local has, total = 0, 0
             local missing = {}
+            local inactive = false
             if def.countMode == "personalBuff" then
                 for _, member in ipairs(roster) do
                     local rule = GetPersonalBuffRule(member)
@@ -944,11 +970,28 @@ local function RefreshBuffMonitor()
                         end
                     end
                 end
-            elseif def.countMode == "burstPotion" then
+            elseif def.key == "flask" then
                 for _, member in ipairs(roster) do
-                    if member.unit then
+                    local connected = not (UnitIsConnected and member.unit and UnitIsConnected(member.unit) == false)
+                    local dead = UnitIsDeadOrGhost and member.unit and UnitIsDeadOrGhost(member.unit)
+                    if member.unit and connected and not dead and not IsMainAssistMember(member) then
                         total = total + 1
                         if UnitHasBuff(member.unit, def) then
+                            has = has + 1
+                        else
+                            missing[#missing + 1] = member.name
+                        end
+                    end
+                end
+            elseif def.countMode == "burstPotion" then
+                inactive = not burstPotionActive
+                for _, member in ipairs(roster) do
+                    local connected = not (UnitIsConnected and member.unit and UnitIsConnected(member.unit) == false)
+                    if member.unit and connected and not IsMainAssistMember(member) then
+                        total = total + 1
+                        local guid = member.guid or (UnitGUID and UnitGUID(member.unit))
+                        local used = not inactive and guid and burstPotionUsed[guid]
+                        if used then
                             has = has + 1
                         else
                             missing[#missing + 1] = member.name
@@ -974,9 +1017,15 @@ local function RefreshBuffMonitor()
                 end
             end
             row.has, row.total, row.missing = has, total, missing
+            row.isActive = not inactive
             row.count:SetText(has .. "/" .. total)
             if total == 0 then
                 row.bar:SetMinMaxValues(0, 1)
+                row.bar:SetValue(0)
+                row.bar:SetStatusBarColor(UI.colors.panelHover[1], UI.colors.panelHover[2], UI.colors.panelHover[3], 0.72)
+                row.count:SetTextColor(UI.colors.textDim[1], UI.colors.textDim[2], UI.colors.textDim[3], 1)
+            elseif inactive then
+                row.bar:SetMinMaxValues(0, math.max(1, total))
                 row.bar:SetValue(0)
                 row.bar:SetStatusBarColor(UI.colors.panelHover[1], UI.colors.panelHover[2], UI.colors.panelHover[3], 0.72)
                 row.count:SetTextColor(UI.colors.textDim[1], UI.colors.textDim[2], UI.colors.textDim[3], 1)
@@ -1024,8 +1073,14 @@ local function EnsureBuffMonitor()
             savedPoint.relativePoint or "CENTER", tonumber(savedPoint.x) or 0, tonumber(savedPoint.y) or 0)
     end
 
-    local title = UI.Label(monitorFrame, "团队BUFF", "GameFontNormalLarge", UI.colors.accent)
+    local monitorFont = (GameFontNormal and GameFontNormal:GetFont())
+        or STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
+    local title = UI.Label(monitorFrame, "团队BUFF", nil, UI.colors.accent)
     title:SetPoint("TOPLEFT", 7, -5)
+    title:SetFont(monitorFont, 14, "OUTLINE")
+    title:SetWidth(title:GetStringWidth() + 10)
+    title:SetWordWrap(false)
+    title:SetJustifyH("LEFT")
     local close = UI.Button(monitorFrame, "×", 18, 18, "ghost")
     close:SetPoint("TOPRIGHT", -4, -4)
     close:SetScript("OnClick", function() BuffLite.ToggleMonitor(false) end)
@@ -1041,28 +1096,40 @@ local function EnsureBuffMonitor()
     end)
     broadcast:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
 
-    local y = -28
+    local rowCount = 0
     for index, def in ipairs(ALL_MONITOR_DEFS) do
         if def.monitor then
             local row = CreateFrame("Frame", nil, monitorFrame)
-            row:SetSize(136, 22)
-            row:SetPoint("TOPLEFT", 7, y)
+            row:SetSize(140, 20)
+            row:SetPoint("TOPLEFT", 5, -25 - rowCount * 22)
+            UI.ApplyCard(row, UI.colors.panelAlt, UI.colors.border, 4)
             local icon = row:CreateTexture(nil, "ARTWORK")
             icon:SetSize(16, 16)
-            icon:SetPoint("LEFT", 0, 0)
+            icon:SetPoint("LEFT", 2, 0)
             icon:SetTexture(GetBuffTexture(def))
             icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-            local name = UI.Label(row, GetLink(def), "GameFontHighlightSmall", UI.colors.text, 70)
-            name:SetPoint("LEFT", icon, "RIGHT", 3, 0)
-            local count = UI.Label(row, "0/0", "GameFontHighlightSmall", UI.colors.textDim, 28)
-            count:SetPoint("RIGHT", row, "RIGHT", -2, 0)
             local bar = CreateFrame("StatusBar", nil, row)
-            bar:SetPoint("LEFT", name, "RIGHT", 2, 0)
-            bar:SetPoint("RIGHT", count, "LEFT", -2, 0)
-            bar:SetHeight(14)
+            bar:SetPoint("LEFT", icon, "RIGHT", 2, 0)
+            bar:SetPoint("RIGHT", row, "RIGHT", -2, 0)
+            bar:SetHeight(18)
             bar:SetStatusBarTexture(UI.ROUNDED_TEXTURE)
             bar:SetMinMaxValues(0, 1)
             bar:SetValue(0)
+            bar:SetFrameLevel(row:GetFrameLevel() + 1)
+            local name = bar:CreateFontString(nil, "OVERLAY")
+            name:SetPoint("LEFT", 3, 0)
+            name:SetFont(monitorFont, 13, "OUTLINE")
+            name:SetWidth(82)
+            name:SetWordWrap(false)
+            name:SetJustifyH("LEFT")
+            name:SetText(def.shortName or def.label or "")
+            name:SetTextColor(UI.colors.text[1], UI.colors.text[2], UI.colors.text[3], 1)
+            local count = bar:CreateFontString(nil, "OVERLAY")
+            count:SetPoint("RIGHT", -3, 0)
+            count:SetFont(monitorFont, 13, "OUTLINE")
+            count:SetWordWrap(false)
+            count:SetText("0/0")
+            count:SetTextColor(UI.colors.textDim[1], UI.colors.textDim[2], UI.colors.textDim[3], 1)
             row.def = def
             row.count = count
             row.bar = bar
@@ -1082,16 +1149,64 @@ local function EnsureBuffMonitor()
                 if button == "LeftButton" then MonitorWhisper(self) end
             end)
             monitorRows[index] = row
-            y = y - 22
+            rowCount = rowCount + 1
         end
     end
 
-    monitorFrame:SetSize(150, math.max(40, -y + 2))
+    monitorFrame:SetSize(150, math.max(30, 30 + rowCount * 22 - 2))
     monitorFrame:SetScript("OnShow", function() RefreshBuffMonitor() end)
     monitorFrame:Hide()
     if not monitorTicker and C_Timer and C_Timer.NewTicker then
         monitorTicker = C_Timer.NewTicker(1, function() RefreshBuffMonitor() end)
     end
+end
+
+local function ClearBurstPotionMonitor()
+    for key in pairs(burstPotionUsed) do burstPotionUsed[key] = nil end
+    burstPotionActive = false
+    if monitorFrame and monitorFrame:IsShown() then RefreshBuffMonitor() end
+end
+
+function BuffLite.StartBurstPotionMonitor()
+    if burstPotionResetPending then
+        burstPotionResetGeneration = burstPotionResetGeneration + 1
+        burstPotionResetPending = false
+        for key in pairs(burstPotionUsed) do burstPotionUsed[key] = nil end
+    end
+    burstPotionActive = true
+    if monitorFrame and monitorFrame:IsShown() then RefreshBuffMonitor() end
+end
+
+function BuffLite.ScheduleBurstPotionMonitorReset()
+    burstPotionResetGeneration = burstPotionResetGeneration + 1
+    local generation = burstPotionResetGeneration
+    burstPotionResetPending = true
+    C_Timer.After(BURST_POTION_RESET_DELAY, function()
+        if not burstPotionResetPending or burstPotionResetGeneration ~= generation then return end
+        burstPotionResetPending = false
+        ClearBurstPotionMonitor()
+    end)
+end
+
+local function HandleBurstPotionCombatLog()
+    if not IsInRaid() or not CombatLogGetCurrentEventInfo then return end
+    local _, subevent, _, sourceGUID, _, _, _, destGUID, _, _, _, spellID = CombatLogGetCurrentEventInfo()
+    if subevent ~= "SPELL_AURA_APPLIED" and subevent ~= "SPELL_AURA_REFRESH" then return end
+    local def = GetBurstPotionDef()
+    if not def or not def.idset[tonumber(spellID) or 0] then return end
+    local member
+    for _, candidate in ipairs(BuffLite.GetRoster()) do
+        if candidate.guid == destGUID then member = candidate; break end
+    end
+    if not member or IsMainAssistMember(member) then return end
+    if burstPotionResetPending then
+        burstPotionResetGeneration = burstPotionResetGeneration + 1
+        burstPotionResetPending = false
+        for key in pairs(burstPotionUsed) do burstPotionUsed[key] = nil end
+    end
+    burstPotionUsed[destGUID] = true
+    burstPotionActive = true
+    if monitorFrame and monitorFrame:IsShown() then RefreshBuffMonitor() end
 end
 
 function BuffLite.ApplyMonitorSettings()
@@ -1375,7 +1490,7 @@ local function OnAddonExternal(prefix, msg, channel, sender)
         end
     elseif (prefix == "EMUCOM" or prefix == "ATEADD" or prefix == "ATECOM" or prefix == "EMUADD")
         and BuffLite.HandleTalentEmuMessage then
-        BuffLite.HandleTalentEmuMessage(msg, sender)
+        BuffLite.HandleTalentEmuMessage(prefix, msg, channel, sender)
     end
 end
 
@@ -1464,11 +1579,18 @@ local function SetupBuffLiteEvents()
     for _, event in ipairs(chatEvents) do frame:RegisterEvent(event) end
     frame:RegisterEvent("CHAT_MSG_ADDON")
     frame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+    frame:RegisterEvent("ENCOUNTER_START")
+    frame:RegisterEvent("ENCOUNTER_END")
     frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
         if event == "CHAT_MSG_ADDON" then
             OnAddonExternal(arg1, arg2, arg3, arg5)
         elseif event == "COMBAT_LOG_EVENT_UNFILTERED" then
             HandleFishFeastCast(arg1, arg2, arg3, arg4, arg5)
+            HandleBurstPotionCombatLog()
+        elseif event == "ENCOUNTER_START" then
+            BuffLite.StartBurstPotionMonitor()
+        elseif event == "ENCOUNTER_END" then
+            BuffLite.ScheduleBurstPotionMonitorReset()
         else
             OnExternalChat(arg1, arg2)
             if BuffLite.OnBuffReminderChat then BuffLite.OnBuffReminderChat(arg1, arg2) end
@@ -1578,49 +1700,309 @@ local function SaveTalentSpec(name, classFile, code)
     return spec
 end
 
+do
+local TALENT_QUERY_PREFIX = "EMUCOM"
+local TALENT_EMU_PREFIXES = { EMUCOM = true, ATEADD = true, ATECOM = true, EMUADD = true }
+local TALENT_LIB_MAJOR = 2
+local TALENT_RESPONSE_TIMEOUT = 3
+local TALENT_LEGACY_QUERY_DELAY = 0.8
+local TALENT_PENDING_EXPIRE = 20
+local TALENT_REQUEST_COOLDOWN = 6
+local TALENT_FORCE_REQUEST_COOLDOWN = 2
+local TALENT_CACHE_FRESH_FOR = 45
+local TALENT_RECV_BUFFER_EXPIRE = 10
+local TALENT_MAX_MESSAGE_LENGTH = 12288
+
 local recvTalentBuffers = {}
-local function HandleTalentEmuMessage(msg, sender)
-    if type(msg) ~= "string" or #msg == 0 or #msg > 12288 then return end
-    if msg:sub(1,1) == "!" and msg:sub(1,2) == "!P" then
-        local num = (DEB64[msg:sub(5,5)] or -1) + (DEB64[msg:sub(6,6)] or 0) * 64
-        local idx = (DEB64[msg:sub(7,7)] or -1) + (DEB64[msg:sub(8,8)] or 0) * 64
-        if num < 1 or idx < 1 or idx > num then return end
-        local key = tostring(sender)
-        local buf = recvTalentBuffers[key] or {}
-        buf[num] = buf[num] or {}
-        buf[num].parts = buf[num].parts or {}
-        buf[num].parts[idx] = msg:sub(9)
-        local got = buf[num].parts
-        for i = 1, num do if not got[i] then return end end
-        recvTalentBuffers[key] = nil
-        msg = table.concat(got)
+local pendingTalentRequests = {}
+local lastTalentRequestAt = {}
+local lastTalentUpdateAt = {}
+
+local function CleanupTalentRuntimeState()
+    local now = GetTime()
+    for name, entry in pairs(pendingTalentRequests) do
+        if now - entry.time > TALENT_PENDING_EXPIRE then pendingTalentRequests[name] = nil end
     end
+    for name, at in pairs(lastTalentRequestAt) do
+        if now - at > 60 then lastTalentRequestAt[name] = nil end
+    end
+    for name, at in pairs(lastTalentUpdateAt) do
+        if now - at > 300 then lastTalentUpdateAt[name] = nil end
+    end
+    for key, buffer in pairs(recvTalentBuffers) do
+        if now - buffer.time > TALENT_RECV_BUFFER_EXPIRE then recvTalentBuffers[key] = nil end
+    end
+end
+
+local function NamesMatch(left, right)
+    if not left or not right then return false end
+    return ShortName(left) == ShortName(right)
+end
+
+local function DecodeTalentBlock(code)
+    if type(code) ~= "string" or code == "" then return "" end
+    local out = {}
+    local raw = 0
+    local magic = 1
+    local nChar = 0
+    for index = 1, #code do
+        local c = string.sub(code, index, index)
+        if c == ":" then
+            -- pad group to 5 base64 chars
+        elseif DEB64[c] then
+            raw = raw + DEB64[c] * magic
+            magic = magic * 64
+            nChar = nChar + 1
+        else
+            return
+        end
+        if c == ":" or nChar == 5 or index == #code then
+            magic = 1
+            nChar = 0
+            local n = 0
+            while raw > 0 do
+                local val = raw % 6
+                out[#out + 1] = string.sub("012345", val + 1, val + 1)
+                raw = (raw - val) / 6
+                n = n + 1
+            end
+            while n < 11 do
+                out[#out + 1] = "0"
+                n = n + 1
+            end
+        end
+    end
+    return table.concat(out)
+end
+
+local function DecodeTalentV1(code)
+    local classIndex = DEB64[string.sub(code, 1, 1)]
+    local classID = classIndex and CLASS_BY_INDEX[classIndex]
+    if not classID then return end
+    local low = DEB64[string.sub(code, -2, -2)]
+    local high = DEB64[string.sub(code, -1, -1)]
+    if low == nil or high == nil then return end
+    return {
+        class = classID,
+        level = low + high * 64,
+        numGroups = 1,
+        activeGroup = 1,
+        talents = { DecodeTalentBlock(string.sub(code, 2, -3)) },
+    }
+end
+
+local function DecodeTalentV2(code)
+    if string.sub(code, 1, 2) ~= "!T" then return end
+    if DEB64[string.sub(code, 3, 3)] ~= clientMajor then return end
+    local version = DEB64[string.sub(code, 4, 4)]
+    local body = string.sub(code, 5)
+    if version == 1 then
+        return DecodeTalentV1(body)
+    elseif version ~= 2 then
+        return
+    end
+    local classIndex = DEB64[string.sub(body, 1, 1)]
+    local classID = classIndex and CLASS_BY_INDEX[classIndex]
+    local low = DEB64[string.sub(body, 2, 2)]
+    local high = DEB64[string.sub(body, 3, 3)]
+    local numGroups = DEB64[string.sub(body, 4, 4)]
+    local activeGroup = DEB64[string.sub(body, 5, 5)]
+    local len1 = DEB64[string.sub(body, 6, 6)]
+    if not classID or low == nil or high == nil or not numGroups
+        or not activeGroup or not len1 then return end
+    local code1 = string.sub(body, 7, len1 + 6)
+    if #code1 ~= len1 then return end
+    local numGroupsInt = tonumber(numGroups) or 0
+    local activeGroupInt = tonumber(activeGroup) or 0
+    if numGroupsInt < 1 or activeGroupInt < 1 then return end
+    local talents = { DecodeTalentBlock(code1) }
+    if numGroupsInt > 1 then
+        local len2 = DEB64[string.sub(body, len1 + 7, len1 + 7)]
+        if not len2 then return end
+        local code2 = string.sub(body, len1 + 8, len1 + len2 + 7)
+        if #code2 ~= len2 then return end
+        talents[2] = DecodeTalentBlock(code2)
+    end
+    return {
+        class = classID,
+        level = low + high * 64,
+        numGroups = numGroupsInt,
+        activeGroup = activeGroupInt,
+        talents = talents,
+    }
+end
+
+local function RecvTalentEmuV1(msg)
+    local command = string.sub(msg, 1, 6)
+    local body = string.sub(msg, 7)
+    if command == "_reply" or command == "_r_tal" then
+        local talent = DecodeTalentV1(body)
+        if talent then return talent end
+    end
+end
+
+local function ReassembleTalentPacket(prefix, msg, sender)
+    local num = DEB64[string.sub(msg, 5, 5)]
+    local numHigh = DEB64[string.sub(msg, 6, 6)]
+    local index = DEB64[string.sub(msg, 7, 7)]
+    local indexHigh = DEB64[string.sub(msg, 8, 8)]
+    if not num or not numHigh or not index or not indexHigh then return end
+    num = num + numHigh * 64
+    index = index + indexHigh * 64
+    if num < 1 or num > 64 or index < 1 or index > num then return end
+    local key = prefix .. "\t" .. sender
+    local buffer = recvTalentBuffers[key]
+    if not buffer then
+        buffer = { parts = {}, time = GetTime() }
+        recvTalentBuffers[key] = buffer
+    end
+    buffer.time = GetTime()
+    buffer.parts[index] = string.sub(msg, 9)
+    for i = 1, num do
+        if not buffer.parts[i] then return end
+    end
+    recvTalentBuffers[key] = nil
+    return table.concat(buffer.parts)
+end
+
+local function RecvTalentEmuV2(prefix, msg, sender)
+    if string.sub(msg, 1, 2) == "!P" then
+        msg = ReassembleTalentPacket(prefix, msg, sender)
+        if not msg then return end
+    end
+    local result
     local pos = 1
     while pos <= #msg do
         local first, last, code = string.find(msg, "(![^!]+)", pos)
         if not first then break end
-        if code:sub(1,2) == "!T" then
-            local decoded = DecodeTalentV2(code)
-            if decoded and decoded.talents then
-                local classFile = CLASS_FILE_BY_ID[decoded.class]
-                local name = ShortName(sender)
-                local member = BuffLite.FindRosterMember(name)
-                if not classFile and member then classFile = member.class end
-                local code1 = decoded.talents[decoded.activeGroup or 1] or decoded.talents[1]
-                SaveTalentSpec(name, classFile, code1)
+        if string.sub(code, 1, 2) == "!T" then
+            local talent = DecodeTalentV2(code)
+            if talent then
+                result = result or {}
+                for k, v in pairs(talent) do result[k] = v end
             end
         end
         pos = last + 1
     end
+    if result then result.v2 = true end
+    return result
 end
 
-local function CheckOtherTalent(member, spec, group)
+local function RecvTalentEmu(prefix, msg, channel, sender)
+    if channel ~= "WHISPER" or type(msg) ~= "string"
+        or #msg == 0 or #msg > TALENT_MAX_MESSAGE_LENGTH then return end
+    if string.sub(msg, 1, 1) == "_" then
+        return RecvTalentEmuV1(msg)
+    elseif string.sub(msg, 1, 1) == "!" then
+        return RecvTalentEmuV2(prefix, msg, sender)
+    end
+end
+
+local function ApplyTalentEmuData(name, decoded)
+    if not decoded or not decoded.talents then return false end
+    local member = BuffLite.FindRosterMember(name)
+    local classFile = CLASS_FILE_BY_ID[decoded.class] or (member and member.class)
+    local code = decoded.talents[decoded.activeGroup or 1] or decoded.talents[1]
+    if not classFile or not code then return false end
+    return SaveTalentSpec(name, classFile, code) ~= nil
+end
+
+local function HandleTalentEmuMessage(prefix, msg, channel, sender)
+    if not TALENT_EMU_PREFIXES[prefix] or channel ~= "WHISPER" then return end
+    local name = ShortName(sender)
+    if not name then return end
+    local member = BuffLite.FindRosterMember(name)
+    if not member then return end
+    local pending = pendingTalentRequests[member.name]
+    if not pending then return end
+    if pending.guid and member.guid and pending.guid ~= member.guid then return end
+    local decoded = RecvTalentEmu(prefix, msg, channel, sender)
+    if not decoded or not decoded.talents then return end
+    pending.gotTalent = true
+    pending.lastDataAt = GetTime()
+    lastTalentUpdateAt[member.name] = GetTime()
+    ApplyTalentEmuData(member.name, decoded)
+    pendingTalentRequests[member.name] = nil
+    if BuffLite.CancelQueuedNativeInspect then
+        pcall(BuffLite.CancelQueuedNativeInspect, member.name, member.guid)
+    end
+    if BuffLite.CheckTalentUpdateFinished then
+        pcall(BuffLite.CheckTalentUpdateFinished)
+    end
+end
+
+local function SendTalentEmuMessage(message, member)
+    if not message or not member or not member.name then return false end
+    local target = member.name
+    if GetUnitName and member.unit and UnitExists and UnitExists(member.unit) then
+        target = GetUnitName(member.unit, true) or target
+    end
+    if C_ChatInfo and C_ChatInfo.SendAddonMessage then
+        return pcall(C_ChatInfo.SendAddonMessage, TALENT_QUERY_PREFIX, message, "WHISPER", target)
+    elseif SendAddonMessage then
+        return pcall(SendAddonMessage, TALENT_QUERY_PREFIX, message, "WHISPER", target)
+    end
+    return false
+end
+
+local function RequestRemoteTalent(member, force, onUnavailable)
+    if not member or not member.name or not member.guid then return false end
+    if member.unit == "player" or NamesMatch(member.name, UnitName("player")) then return false end
+    if UnitIsConnected and member.unit and UnitExists and UnitExists(member.unit)
+        and not UnitIsConnected(member.unit) then return false end
+    CleanupTalentRuntimeState()
+    local now = GetTime()
+    local name = member.name
+    local existing = pendingTalentRequests[name]
+    if existing and now - existing.time <= TALENT_RESPONSE_TIMEOUT then return true end
+    if existing then pendingTalentRequests[name] = nil end
+    if not force then
+        if lastTalentUpdateAt[name] and now - lastTalentUpdateAt[name] < TALENT_CACHE_FRESH_FOR then
+            return true
+        end
+        if lastTalentRequestAt[name] and now - lastTalentRequestAt[name] < TALENT_REQUEST_COOLDOWN then
+            return false
+        end
+    elseif lastTalentRequestAt[name] and now - lastTalentRequestAt[name] < TALENT_FORCE_REQUEST_COOLDOWN then
+        return false
+    end
+    local query = "!Q" .. (B64[clientMajor] or "3") .. (B64[TALENT_LIB_MAJOR] or "2") .. "TE"
+    if not SendTalentEmuMessage(query, member) then return false end
+    lastTalentRequestAt[name] = now
+    local pending = {
+        name = name,
+        guid = member.guid,
+        time = now,
+        gotTalent = false,
+        fellBack = false,
+    }
+    pendingTalentRequests[name] = pending
+    C_Timer.After(TALENT_LEGACY_QUERY_DELAY, function()
+        if pendingTalentRequests[name] ~= pending then return end
+        if not pending.gotTalent then SendTalentEmuMessage("_q_tal", member) end
+    end)
+    C_Timer.After(TALENT_RESPONSE_TIMEOUT, function()
+        if pendingTalentRequests[name] ~= pending or pending.fellBack then return end
+        if pending.gotTalent then
+            pendingTalentRequests[name] = nil
+            if BuffLite.CheckTalentUpdateFinished then pcall(BuffLite.CheckTalentUpdateFinished) end
+            return
+        end
+        pending.fellBack = true
+        pendingTalentRequests[name] = nil
+        if onUnavailable then onUnavailable() end
+        if BuffLite.CheckTalentUpdateFinished then pcall(BuffLite.CheckTalentUpdateFinished) end
+    end)
+    return true
+end
+
+local function CheckOtherTalent(member, spec, group, isInspect)
     if not member or not spec then return spec end
     local class = member.class
     if class == "DEATHKNIGHT" and spec == 1 then
         spec = 4
         for i = 1, 31 do
-            local talentName, _, tier, column, rank, maxRank = GetTalentInfo(1, i, true, nil, group)
+            local talentName, _, tier, column, rank, maxRank = GetTalentInfo(1, i, isInspect and true or false, nil, group)
             if talentName and tier == 9 and column == 1 and maxRank > 0 and rank > 0 then
                 spec = 1
                 break
@@ -1628,7 +2010,7 @@ local function CheckOtherTalent(member, spec, group)
         end
     elseif class == "PALADIN" and spec == 3 then
         for i = 1, 31 do
-            local talentName, _, tier, column, rank, maxRank = GetTalentInfo(2, i, true, nil, group)
+            local talentName, _, tier, column, rank, maxRank = GetTalentInfo(2, i, isInspect and true or false, nil, group)
             if talentName and tier == 3 and column == 1 and maxRank > 0 and rank > 0 then
                 spec = 4
                 break
@@ -1636,7 +2018,7 @@ local function CheckOtherTalent(member, spec, group)
         end
     elseif class == "WARRIOR" and spec == 1 then
         for i = 1, 31 do
-            local talentName, _, tier, column, rank, maxRank = GetTalentInfo(3, i, true, nil, group)
+            local talentName, _, tier, column, rank, maxRank = GetTalentInfo(3, i, isInspect and true or false, nil, group)
             if talentName and tier == 3 and column == 2 and maxRank > 0 and rank > 0 then
                 spec = 3
                 break
@@ -1646,78 +2028,178 @@ local function CheckOtherTalent(member, spec, group)
     return spec
 end
 
-local inspectQueue, inspectIndex, inspectBusy = {}, 0, false
-local inspectWaitToken = 0
-local inspectFrame = CreateFrame("Frame")
-inspectFrame:RegisterEvent("INSPECT_READY")
+local talentScanQueue = {}
+local talentScanIndex = 0
+local talentScanGeneration = 0
+local talentUpdateRunning = false
+local nativeInspectQueue = {}
+local nativeInspectBusy
+local nativeInspectToken = 0
 
-local function AdvanceInspect()
-    inspectBusy = false
-    inspectIndex = inspectIndex + 1
-    while inspectIndex <= #inspectQueue do
-        local member = inspectQueue[inspectIndex]
-        local unit = member.unit
-        if unit and UnitExists(unit) then
+local function ReadNativeTalent(member, isSelf)
+    local isInspect = not isSelf
+    local group = (not isInspect) and GetActiveTalentGroup and GetActiveTalentGroup(true) or nil
+    local best, bestPoints
+    for tab = 1, 3 do
+        local info = { GetTalentTabInfo(tab, isInspect, nil, group) }
+        local points = tonumber(info[5]) or tonumber(info[3]) or 0
+        if points > 0 and (not best or points >= bestPoints) then best, bestPoints = tab, points end
+    end
+    if best and GetTalentInfo then
+        local ok, adjusted = pcall(CheckOtherTalent, member, best, group, isInspect)
+        if ok and adjusted then best = adjusted end
+    end
+    if best then
+        DB().talents[member.name] = best
+        Persist()
+    end
+    if BuffLite.RefreshBuffTalentLabels then BuffLite.RefreshBuffTalentLabels() end
+    return best
+end
+
+local function CheckTalentUpdateFinished()
+    if not talentUpdateRunning then return end
+    if talentScanIndex < #talentScanQueue then return end
+    if next(pendingTalentRequests) ~= nil then return end
+    if nativeInspectBusy or #nativeInspectQueue > 0 then return end
+    talentUpdateRunning = false
+    if BuffLite.updateButton then BuffLite.updateButton:SetText("更新天赋") end
+    print("|cff66ccff[WhoAdd Lite]|r 天赋更新完成。")
+end
+BuffLite.CheckTalentUpdateFinished = CheckTalentUpdateFinished
+
+local function CancelQueuedNativeInspect(name, guid)
+    for index = #nativeInspectQueue, 1, -1 do
+        local item = nativeInspectQueue[index]
+        if (guid and item.guid == guid) or (not guid and item.name == name) then
+            table.remove(nativeInspectQueue, index)
+        end
+    end
+    CheckTalentUpdateFinished()
+end
+BuffLite.CancelQueuedNativeInspect = CancelQueuedNativeInspect
+
+local function ProcessNativeInspectQueue()
+    if nativeInspectBusy then return end
+    while #nativeInspectQueue > 0 do
+        local item = table.remove(nativeInspectQueue, 1)
+        local member, unit = item.member, item.unit
+        if member and unit and UnitExists(unit) and (not UnitIsConnected or UnitIsConnected(unit)) then
             local isSelf = unit == "player" or member.name == UnitName("player")
             local canNative = isSelf
             if not canNative and CheckInteractDistance then
                 local ok, can = pcall(CheckInteractDistance, unit, 1)
                 canNative = ok and can and true or false
             end
-            if not canNative then
-                -- 超出原生观察距离：走 TalentEmu 远程观察请求（!Q<clientMajor><libMajor>TE）。
-                if DB().settings.talentRemote ~= false then
-                    local target = member.name
-                    local query = "!Q" .. (B64[clientMajor] or "3") .. (B64[2] or "2") .. "TE"
-                    pcall(C_ChatInfo.SendAddonMessage, "EMUCOM", query, "WHISPER", target)
-                    pcall(C_ChatInfo.SendAddonMessage, "EMUCOM", "_q_tal", "WHISPER", target)
-                end
-            else
-                inspectBusy = true
+            if isSelf then
+                ReadNativeTalent(member, true)
+            elseif canNative then
+                nativeInspectBusy = item
+                nativeInspectToken = nativeInspectToken + 1
+                local token = nativeInspectToken
+                if ClearInspectPlayer then pcall(ClearInspectPlayer) end
                 local ok = pcall(NotifyInspect, unit)
                 if ok then
-                    local waitIndex = inspectIndex
-                    inspectWaitToken = inspectWaitToken + 1
-                    local waitToken = inspectWaitToken
-                    C_Timer.After(1.5, function()
-                        if inspectBusy and inspectIndex == waitIndex and inspectWaitToken == waitToken then
-                            inspectBusy = false
-                            AdvanceInspect()
+                    C_Timer.After(2.0, function()
+                        if nativeInspectBusy == item and nativeInspectToken == token then
+                            nativeInspectBusy = nil
+                            ProcessNativeInspectQueue()
+                            CheckTalentUpdateFinished()
                         end
                     end)
                     return
                 end
+                nativeInspectBusy = nil
             end
         end
-        inspectIndex = inspectIndex + 1
     end
-    print("|cff66ccff[WhoAdd Lite]|r 天赋更新完成。")
+    CheckTalentUpdateFinished()
 end
 
+local function QueueNativeInspect(member)
+    if not member or not member.name or not member.unit then return end
+    if nativeInspectBusy and nativeInspectBusy.name == member.name then return end
+    for _, item in ipairs(nativeInspectQueue) do
+        if item.name == member.name then return end
+    end
+    nativeInspectQueue[#nativeInspectQueue + 1] = {
+        name = member.name,
+        guid = member.guid,
+        unit = member.unit,
+        member = member,
+    }
+    ProcessNativeInspectQueue()
+end
+BuffLite.QueueNativeInspect = QueueNativeInspect
+
+local inspectFrame = CreateFrame("Frame")
+inspectFrame:RegisterEvent("INSPECT_READY")
 inspectFrame:SetScript("OnEvent", function(_, _, guid)
-    if not inspectBusy then return end
-    local member = inspectQueue[inspectIndex]
-    if not member or (guid and UnitGUID(member.unit or "") ~= guid) then return end
-    local group = GetActiveTalentGroup and GetActiveTalentGroup(true) or nil
-    local best, bestPoints
-    for tab = 1, 3 do
-        local info = { GetTalentTabInfo(tab, true, nil, group) }
-        local points = tonumber(info[5]) or tonumber(info[3]) or 0
-        if points > 0 and (not best or points >= bestPoints) then best, bestPoints = tab, points end
+    local item = nativeInspectBusy
+    if not item then return end
+    if guid and item.guid and guid ~= item.guid then return end
+    nativeInspectBusy = nil
+    nativeInspectToken = nativeInspectToken + 1
+    if item.unit and UnitExists(item.unit) then
+        ReadNativeTalent(item.member, false)
     end
-    if best and GetTalentInfo then
-        local ok, adjusted = pcall(CheckOtherTalent, member, best, group)
-        if ok and adjusted then best = adjusted end
-    end
-    if best then DB().talents[member.name] = best; Persist() end
-    inspectWaitToken = inspectWaitToken + 1
-    if BuffLite.RefreshBuffTalentLabels then BuffLite.RefreshBuffTalentLabels() end
-    C_Timer.After(0.4, AdvanceInspect)
+    C_Timer.After(0.2, function()
+        ProcessNativeInspectQueue()
+        CheckTalentUpdateFinished()
+    end)
 end)
 
+local function StepTalentScan(generation)
+    if generation ~= talentScanGeneration or not talentUpdateRunning then return end
+    local handled = false
+    while talentScanIndex < #talentScanQueue do
+        talentScanIndex = talentScanIndex + 1
+        local member = talentScanQueue[talentScanIndex]
+        local unit = member and member.unit
+        if unit and UnitExists(unit) then
+            local isSelf = unit == "player" or member.name == UnitName("player")
+            if isSelf or not UnitIsConnected or UnitIsConnected(unit) then
+                if isSelf or DB().settings.talentRemote == false then
+                    QueueNativeInspect(member)
+                else
+                    local requested = RequestRemoteTalent(member, true, function()
+                        QueueNativeInspect(member)
+                    end)
+                    if not requested then QueueNativeInspect(member) end
+                end
+                handled = true
+                break
+            end
+        end
+    end
+    if handled then
+        if talentScanIndex < #talentScanQueue then
+            C_Timer.After(0.2, function() StepTalentScan(generation) end)
+        else
+            CheckTalentUpdateFinished()
+        end
+    else
+        CheckTalentUpdateFinished()
+    end
+end
+
 function BuffLite.UpdateTalents()
-    inspectQueue, inspectIndex, inspectBusy = BuffLite.GetRoster(), 0, false
-    AdvanceInspect()
+    if InCombatLockdown and InCombatLockdown() then return end
+    if talentUpdateRunning then return end
+    talentUpdateRunning = true
+    talentScanGeneration = talentScanGeneration + 1
+    local generation = talentScanGeneration
+    talentScanQueue = BuffLite.GetRoster()
+    talentScanIndex = 0
+    nativeInspectQueue = {}
+    nativeInspectBusy = nil
+    nativeInspectToken = nativeInspectToken + 1
+    if BuffLite.updateButton then BuffLite.updateButton:SetText("正在更新") end
+    StepTalentScan(generation)
+end
+BuffLite.HandleTalentEmuMessage = HandleTalentEmuMessage
+BuffLite.DecodeTalentV2 = DecodeTalentV2
+BuffLite.RequestRemoteTalent = RequestRemoteTalent
 end
 
 function BuffLite.GetTalentSpec(name)
@@ -1746,10 +2228,9 @@ function BuffLite.RefreshBuffTalentLabels()
             end
         end
     end
+    if BuffLite.RefreshRaidMemberFrame then BuffLite.RefreshRaidMemberFrame() end
 end
 
-BuffLite.HandleTalentEmuMessage = HandleTalentEmuMessage
-BuffLite.DecodeTalentV2 = DecodeTalentV2
 BuffLite.TalentSpecFromCode = TalentSpecFromCode
 
 
@@ -1863,17 +2344,16 @@ local function RefreshBuffEdits()
     end
 end
 
-local CANDIDATE_PAGE_SIZE = 8
 local candidateMenu
 local candidateRows = {}
 local candidateMembers = {}
 local candidateOnPick
 local candidateCurrentName
-local candidateTitle = "选择玩家"
-local candidatePage = 1
-local candidatePageText
-local candidateTitleText
-local candidatePrev, candidateNext
+local CANDIDATE_ROWS_PER_COLUMN = 10
+local CANDIDATE_COLUMN_WIDTH = 100
+local CANDIDATE_ROW_HEIGHT = 20
+local CANDIDATE_COLUMN_GAP = 7
+local CANDIDATE_MAX_ROWS = 40
 
 local function ClassColor(classFile)
     local color = classFile and RAID_CLASS_COLORS and RAID_CLASS_COLORS[classFile]
@@ -1889,44 +2369,45 @@ end
 local function RenderCandidateMenu()
     if not candidateMenu then return end
     local total = #candidateMembers
-    local pageCount = math.max(1, math.ceil(total / CANDIDATE_PAGE_SIZE))
-    if candidatePage < 1 then candidatePage = 1 end
-    if candidatePage > pageCount then candidatePage = pageCount end
-    candidateTitleText:SetText(candidateTitle .. " · " .. tostring(total) .. " 人")
-    local start = (candidatePage - 1) * CANDIDATE_PAGE_SIZE + 1
-    for i = 1, CANDIDATE_PAGE_SIZE do
+    for i = 1, #candidateRows do
+        candidateRows[i].member = nil
+        candidateRows[i]:Hide()
+    end
+    local columns = 0
+    for i, member in ipairs(candidateMembers) do
         local row = candidateRows[i]
-        local member = candidateMembers[start + i - 1]
-        if member then
-            local spec = TalentSpecOf(member)
-            local text = ClassColor(member.class) .. member.name .. "|r  ·  "
-                .. TalentLabel(member.class, spec)
-            local isCurrent = false
-            if type(candidateCurrentName) == "function" then
-                isCurrent = candidateCurrentName(member) and true or false
-            elseif type(candidateCurrentName) == "string" then
-                isCurrent = candidateCurrentName == member.name
-            end
-            if isCurrent then text = text .. "  ✓" end
-            row.member = member
-            row:SetText(text)
-            row:Show()
+        if not row then break end
+        local column = math.floor((i - 1) / CANDIDATE_ROWS_PER_COLUMN)
+        local line = (i - 1) % CANDIDATE_ROWS_PER_COLUMN
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", candidateMenu, "TOPLEFT",
+            10 + column * (CANDIDATE_COLUMN_WIDTH + CANDIDATE_COLUMN_GAP), -5 - line * CANDIDATE_ROW_HEIGHT)
+        row.member = member
+        local spec = TalentSpecOf(member)
+        local icons = member.class and TALENT_ICON[member.class]
+        row.talentIcon:SetTexture(icons and spec and icons[spec] or 134400)
+        row.nameText:SetText(member.name or "")
+        local color = member.class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[member.class]
+        if color then
+            row.nameText:SetTextColor(color.r or 1, color.g or 1, color.b or 1, 1)
         else
-            row.member = nil
-            row:Hide()
+            row.nameText:SetTextColor(UI.colors.text[1], UI.colors.text[2], UI.colors.text[3], 1)
         end
+        local isCurrent = false
+        if type(candidateCurrentName) == "function" then
+            isCurrent = candidateCurrentName(member) and true or false
+        elseif type(candidateCurrentName) == "string" then
+            isCurrent = candidateCurrentName == member.name
+        end
+        row.check:SetShown(isCurrent)
+        row:Show()
+        columns = math.max(columns, column + 1)
     end
-    if pageCount > 1 then
-        candidatePageText:SetText(candidatePage .. "/" .. pageCount)
-        candidatePrev:Show()
-        candidateNext:Show()
-    else
-        candidatePageText:SetText("")
-        candidatePrev:Hide()
-        candidateNext:Hide()
-    end
-    local visibleCount = math.min(CANDIDATE_PAGE_SIZE, math.max(0, total - (candidatePage - 1) * CANDIDATE_PAGE_SIZE))
-    candidateMenu:SetSize(250, 30 + math.max(1, visibleCount) * 22 + (pageCount > 1 and 28 or 8))
+    local rows = math.min(total, CANDIDATE_ROWS_PER_COLUMN)
+    candidateMenu:SetSize(
+        math.max(1, columns) * CANDIDATE_COLUMN_WIDTH + math.max(0, columns - 1) * CANDIDATE_COLUMN_GAP + 15,
+        math.max(1, rows) * CANDIDATE_ROW_HEIGHT + 10
+    )
 end
 
 local function EnsureCandidateMenu()
@@ -1936,7 +2417,7 @@ local function EnsureCandidateMenu()
     candidateMenu:SetToplevel(true)
     candidateMenu:SetClampedToScreen(true)
     candidateMenu:EnableMouse(true)
-    candidateMenu:SetSize(250, 150)
+    candidateMenu:SetSize(115, 30)
     UI.ApplyCard(candidateMenu, UI.colors.panel, UI.colors.border, 8)
     if candidateMenu.RegisterEvent then pcall(candidateMenu.RegisterEvent, candidateMenu, "GLOBAL_MOUSE_DOWN") end
     candidateMenu:SetScript("OnEvent", function(self, event)
@@ -1945,28 +2426,43 @@ local function EnsureCandidateMenu()
         end
     end)
 
-    candidateTitleText = UI.Label(candidateMenu, "", "GameFontNormal", UI.colors.accent, 230)
-    candidateTitleText:SetPoint("TOPLEFT", 10, -6)
-
-    for i = 1, CANDIDATE_PAGE_SIZE do
-        local row = UI.Button(candidateMenu, "", 234, 22, "ghost")
-        row:SetPoint("TOPLEFT", 8, -26 - (i - 1) * 22)
+    for i = 1, CANDIDATE_MAX_ROWS do
+        local row = CreateFrame("Button", nil, candidateMenu)
+        row:SetSize(CANDIDATE_COLUMN_WIDTH, CANDIDATE_ROW_HEIGHT)
+        UI.ApplyCard(row, UI.colors.panelAlt, UI.colors.border, 4)
+        local icon = row:CreateTexture(nil, "ARTWORK")
+        icon:SetSize(16, 16)
+        icon:SetPoint("LEFT", 2, 0)
+        icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+        row.talentIcon = icon
+        local nameText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        nameText:SetPoint("LEFT", icon, "RIGHT", 2, 0)
+        nameText:SetWidth(68)
+        nameText:SetJustifyH("LEFT")
+        nameText:SetWordWrap(false)
+        row.nameText = nameText
+        local check = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        check:SetPoint("RIGHT", -2, 0)
+        check:SetText("✓")
+        check:Hide()
+        row.check = check
         row:SetScript("OnMouseDown", function(self)
             local member = self.member
             if member and candidateOnPick then candidateOnPick(member) end
             CloseCandidateMenu()
         end)
+        row:SetScript("OnEnter", function(self)
+            if UI.AnimateVisual then
+                UI.AnimateVisual(self, UI.colors.panelHover, UI.colors.accent, UI.motion and UI.motion.hover or 0.12)
+            end
+        end)
+        row:SetScript("OnLeave", function(self)
+            if UI.AnimateVisual then
+                UI.AnimateVisual(self, UI.colors.panelAlt, UI.colors.border, UI.motion and UI.motion.hover or 0.12)
+            end
+        end)
         candidateRows[i] = row
     end
-
-    candidatePrev = UI.Button(candidateMenu, "上一页", 60, 18, "ghost")
-    candidatePrev:SetPoint("BOTTOMLEFT", 10, 5)
-    candidatePrev:SetScript("OnClick", function() candidatePage = candidatePage - 1; RenderCandidateMenu() end)
-    candidateNext = UI.Button(candidateMenu, "下一页", 60, 18, "ghost")
-    candidateNext:SetPoint("BOTTOMRIGHT", -10, 5)
-    candidateNext:SetScript("OnClick", function() candidatePage = candidatePage + 1; RenderCandidateMenu() end)
-    candidatePageText = UI.Label(candidateMenu, "", "GameFontHighlightSmall", UI.colors.textDim, 70)
-    candidatePageText:SetPoint("BOTTOM", 0, 5)
     candidateMenu:Hide()
     return candidateMenu
 end
@@ -1976,8 +2472,6 @@ function BuffLite.ShowMemberPicker(anchor, title, members, currentName, onPick)
     candidateMembers = members or {}
     candidateOnPick = onPick
     candidateCurrentName = currentName
-    candidateTitle = title or "选择玩家"
-    candidatePage = 1
     candidateMenu:ClearAllPoints()
     candidateMenu:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -4)
     RenderCandidateMenu()
@@ -2119,6 +2613,113 @@ end
 
 local lastAutoTalentAt = 0
 
+local function ResetRaidCell(cell)
+    cell.nameText:SetText("")
+    cell.talentIcon:SetTexture(nil)
+    cell.roleIcon:SetTexture(nil)
+    cell.member = nil
+end
+
+function BuffLite.RefreshRaidMemberFrame()
+    local frame = BuffLite.raidMemberFrame
+    if not frame then return end
+    local cells = frame.cells
+    for i = 1, #cells do ResetRaidCell(cells[i]) end
+    for _, member in ipairs(BuffLite.GetRoster()) do
+        local group = math.max(1, math.min(8, tonumber(member.subgroup) or 1))
+        local targetIndex
+        for slot = 1, 5 do
+            local index = (group - 1) * 5 + slot
+            local cell = cells[index]
+            if cell and not cell.member then
+                targetIndex = index
+                break
+            end
+        end
+        local cell = targetIndex and cells[targetIndex]
+        if cell then
+            cell.nameText:SetText(member.name or "")
+            local color = member.class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[member.class]
+            if color then
+                cell.nameText:SetTextColor(color.r or 1, color.g or 1, color.b or 1, 1)
+            else
+                cell.nameText:SetTextColor(UI.colors.text[1], UI.colors.text[2], UI.colors.text[3], 1)
+            end
+            local spec = TalentSpecOf(member)
+            local icons = member.class and TALENT_ICON[member.class]
+            local iconPath = icons and spec and icons[spec]
+            cell.talentIcon:SetTexture(iconPath or 134400)
+            if member.rank == 2 then
+                cell.roleIcon:SetTexture("interface/groupframe/ui-group-leadericon")
+            elseif member.rank == 1 then
+                cell.roleIcon:SetTexture("interface/groupframe/ui-group-assistanticon")
+            end
+            cell.member = member
+        end
+    end
+end
+
+local function EnsureRaidMemberFrame(button)
+    if button.raidMemberFrame then return button.raidMemberFrame end
+    local frame = CreateFrame("Frame", nil, button)
+    frame:SetSize(405, 295)
+    frame:SetPoint("BOTTOM", button, "TOP", 0, 5)
+    frame:SetFrameLevel(math.max(150, (button:GetFrameLevel() or 1) + 20))
+    frame:Hide()
+    UI.ApplyCard(frame, UI.colors.panel, UI.colors.border, 8)
+    frame.cells = {}
+    for index = 1, 40 do
+        local cell = CreateFrame("Frame", nil, frame)
+        cell:SetSize(90, 22)
+        local group = math.floor((index - 1) / 5) + 1
+        local slot = (index - 1) % 5 + 1
+        local block = math.floor((group - 1) / 4)
+        local column = (group - 1) % 4
+        cell:SetPoint("TOPLEFT", frame, "TOPLEFT", 15 + column * 95,
+            -(25 + block * 144) - (slot - 1) * 23)
+        UI.ApplyCard(cell, UI.colors.panelAlt, UI.colors.border, 5)
+        local talentIcon = cell:CreateTexture(nil, "ARTWORK")
+        talentIcon:SetSize(15, 15)
+        talentIcon:SetPoint("LEFT", 2, 0)
+        talentIcon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+        cell.talentIcon = talentIcon
+        local nameText = cell:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        nameText:SetPoint("LEFT", talentIcon, "RIGHT", 2, 0)
+        nameText:SetSize(67, 18)
+        nameText:SetJustifyH("LEFT")
+        nameText:SetWordWrap(false)
+        cell.nameText = nameText
+        local roleIcon = cell:CreateTexture(nil, "OVERLAY")
+        roleIcon:SetSize(11, 11)
+        roleIcon:SetPoint("TOPRIGHT", cell, "TOPRIGHT", -1, -1)
+        cell.roleIcon = roleIcon
+        frame.cells[index] = cell
+    end
+    for group = 1, 8 do
+        local first = frame.cells[(group - 1) * 5 + 1]
+        local label = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        label:SetPoint("BOTTOM", first, "TOP", 0, 1)
+        label:SetText(tostring(group))
+        label:SetTextColor(UI.colors.textDim[1], UI.colors.textDim[2], UI.colors.textDim[3], UI.colors.textDim[4] or 1)
+    end
+    button.raidMemberFrame = frame
+    BuffLite.raidMemberFrame = frame
+    BuffLite.RefreshRaidMemberFrame()
+    return frame
+end
+
+local function ShowRaidMemberForButton(button)
+    local frame = EnsureRaidMemberFrame(button)
+    BuffLite.RefreshRaidMemberFrame()
+    frame:Show()
+end
+
+local function HideRaidMemberForButton(button)
+    button._hoverToken = (button._hoverToken or 0) + 1
+    if button.raidMemberFrame then button.raidMemberFrame:Hide() end
+    if GameTooltip then GameTooltip:Hide() end
+end
+
 function BuffLite.BuildPage(page)
     BuffLite.page = page
     BuffLite.edits = {}
@@ -2129,27 +2730,60 @@ function BuffLite.BuildPage(page)
     hint:SetPoint("TOPLEFT", 0, -24)
 
     local bx = 0
-    local function AddToolButton(text, width, kind, callback)
+    local function AddToolButton(text, width, kind, callback, tooltip)
         local button = UI.Button(page, text, width, 26, kind or "secondary")
         button:SetPoint("TOPLEFT", bx, -50)
         button:SetScript("OnClick", function() callback(button) end)
+        if tooltip then
+            button:HookScript("OnEnter", function(self)
+                if not GameTooltip then return end
+                GameTooltip:SetOwner(self, "ANCHOR_TOP")
+                GameTooltip:ClearLines()
+                GameTooltip:AddLine(self:GetText() or "", 1, 1, 1)
+                GameTooltip:AddLine(tooltip, 1, 0.82, 0, true)
+                GameTooltip:Show()
+            end)
+            button:HookScript("OnLeave", function()
+                if GameTooltip then GameTooltip:Hide() end
+            end)
+        end
         bx = bx + width + 6
         return button
     end
-    AddToolButton("通报任务", 82, "primary", function() BuffLite.Announce() end)
-    AddToolButton("一键安排", 82, "secondary", function() BuffLite.AutoAssign() end)
+    AddToolButton("通报任务", 82, "primary", function() BuffLite.Announce() end,
+        "把当前分BUFF安排按行通报到团队频道；若开启密语提醒，还会依次密语各负责人，并按设置同步 PallyPower。")
+    AddToolButton("一键安排", 82, "secondary", function() BuffLite.AutoAssign() end,
+        "根据团员的天赋与职责自动安排全部 BUFF 任务。若安排不正确，请先点击“更新天赋”。")
     AddToolButton("同步 PallyPower", 110, "secondary", function()
         local n = BuffLite.SyncPallyPower()
         print("|cff66ccff[WhoAdd Lite]|r 已同步 PallyPower：" .. tostring(n) .. " 条。")
+    end, "只同步骑士祝福分配，不发送团队任务或任务密语。")
+    AddToolButton("监控界面", 82, "secondary", function() BuffLite.ToggleMonitor() end,
+        "打开或关闭团队 BUFF 监控小窗，实时查看各 BUFF 覆盖并催促缺失成员。")
+    local updateTalentButton = AddToolButton("更新天赋", 82, "secondary", function() BuffLite.UpdateTalents() end)
+    BuffLite.updateButton = updateTalentButton
+    updateTalentButton:HookScript("OnEnter", function(self)
+        self._hoverToken = (self._hoverToken or 0) + 1
+        local token = self._hoverToken
+        local show = function()
+            if self._hoverToken == token and self:IsMouseOver() then
+                ShowRaidMemberForButton(self)
+            end
+        end
+        if C_Timer and C_Timer.After then C_Timer.After(0.2, show) else show() end
     end)
-    AddToolButton("监控界面", 82, "secondary", function() BuffLite.ToggleMonitor() end)
-    AddToolButton("更新天赋", 82, "secondary", function() BuffLite.UpdateTalents() end)
-    AddToolButton("一键补BUFF提醒", 92, "secondary", function() BuffLite.OpenReminderConfirm() end)
-    AddToolButton("设置", 56, "secondary", function() BuffLite.OpenSettings() end)
+    updateTalentButton:HookScript("OnLeave", function(self)
+        HideRaidMemberForButton(self)
+    end)
+    AddToolButton("一键补BUFF提醒", 92, "secondary", function() BuffLite.OpenReminderConfirm() end,
+        "任何团队成员都可使用，只提醒负责人补充你自身缺少的 BUFF。优先按本页已分配的负责人提醒；本页已有分配时，只催已分配项目，并可在“设置”中调整不想催的 BUFF。")
+    AddToolButton("设置", 56, "secondary", function() BuffLite.OpenSettings() end,
+        "打开分BUFF Lite 设置，调整通报、密语、PallyPower、天赋更新和监控窗口等选项。")
     AddToolButton("查看他人分BUFF", 96, "secondary", function()
         if WhoAdd.BuffShareLite then WhoAdd.BuffShareLite.ShowPanel() end
-    end)
-    AddToolButton("清空", 56, "secondary", function() BuffLite.ClearAssignments() end)
+    end, "向团队内其他 WhoAdd 用户请求当前分BUFF分配，可查看并复制到自己的分BUFF页面。")
+    AddToolButton("清空", 56, "secondary", function() BuffLite.ClearAssignments() end,
+        "清空当前分BUFF页面的全部负责人分配。")
 
     local y = -88
     for index, def in ipairs(BUFF_DEFS) do
@@ -2229,7 +2863,10 @@ function BuffLite.BuildPage(page)
             BuffLite.UpdateTalents()
         end
     end)
-    page:HookScript("OnHide", CloseCandidateMenu)
+    page:HookScript("OnHide", function()
+        CloseCandidateMenu()
+        if BuffLite.updateButton then HideRaidMemberForButton(BuffLite.updateButton) end
+    end)
 
     return page
 end
